@@ -27,8 +27,13 @@ jobs:
           cmake -S . -B C:/b -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH=C:/psdeps/usr/local -DSLIC3R_BUILD_TESTS=OFF -DCMAKE_CONFIGURATION_TYPES=Release
           if ($LASTEXITCODE) { exit 1 }
           cmake --build C:/b --config Release --parallel 3
+      - name: Check CLI and build update
+        run: |
+          & C:/b/src/Release/prusa-slicer-console.exe --help
+          if ($LASTEXITCODE) { exit 1 }
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" HybridScarf.iss
       - uses: actions/upload-artifact@v4
         with:
           name: HybridScarf-Windows
-          path: C:/b/src/Release/*.exe
+          path: Output/*.exe
           if-no-files-found: error

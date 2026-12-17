@@ -74,6 +74,7 @@ ObjectSeams precalculate_seams(
 
     for (auto &[print_object, layer_perimeters] : seam_data) {
         switch (print_object->config().seam_position.value) {
+        case spEdgeAligned:
         case spAligned: {
             const Transform3d transformation{print_object->trafo_centered()};
             const ModelVolumePtrs &volumes{print_object->model_object()->volumes};
@@ -95,10 +96,12 @@ ObjectSeams precalculate_seams(
             result[print_object] = Rear::get_object_seams(std::move(layer_perimeters), params.rear_tolerance, params.rear_y_offset);
             break;
         }
+        case spEdgeRandom:
         case spRandom: {
             result[print_object] = Random::get_object_seams(std::move(layer_perimeters), params.random_seed);
             break;
         }
+        case spEdgeFast:
         case spNearest: {
             // Do not precalculate anything.
             break;
@@ -165,7 +168,7 @@ void Placer::init(
     ObjectLayerPerimeters perimeters_for_precalculation;
 
     for (auto &[print_object, layer_perimeters] : perimeters) {
-        if (print_object->config().seam_position.value == spNearest) {
+        if (print_object->config().seam_position.value == spNearest || print_object->config().seam_position.value == spEdgeFast) {
             this->perimeters_per_layer[print_object] = std::move(layer_perimeters);
         } else {
             perimeters_for_precalculation[print_object] = std::move(layer_perimeters);
@@ -272,13 +275,40 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
     const Perimeters::Perimeter &perimeter,
     const bool staggered_inner_seams,
     const bool flipped,
-    const bool thick_bridges
+    const bool thick_bridges,
+    const SeamPosition mode,
+    const Point &nozzle
 ) {
     using Perimeters::offset_along_perimeter;
     using Perimeters::PointOnPerimeter;
 
     const Polygon loop_polygon{Geometry::to_polygon(loop)};
-    const bool do_staggering{staggered_inner_seams && loop.role() == ExtrusionRole::Perimeter};
+    const bool hybrid = mode == spEdgeAligned || mode == spEdgeRandom || mode == spEdgeFast;
+    bool edge = false;
+    if (hybrid) {
+        using namespace Perimeters;
+        const bool painted = std::find(perimeter.point_types.begin(), perimeter.point_types.end(),
+                                       PointType::enforcer) != perimeter.point_types.end();
+        Vec2d anchor = seam_choice.position;
+        if (mode == spEdgeFast)
+            anchor = unscaled(nozzle);
+        double best = std::numeric_limits<double>::max();
+        for (size_t i = 0; i < perimeter.positions.size(); ++i) {
+            if (perimeter.angle_types[i] == AngleType::smooth ||
+                std::abs(perimeter.angles[i]) < Slic3r::Geometry::deg2rad(30.0) ||
+                perimeter.point_types[i] == PointType::blocker ||
+                (painted && perimeter.point_types[i] != PointType::enforcer) ||
+                perimeter.point_classifications[i] == PointClassification::overhang)
+                continue;
+            const double distance = (perimeter.positions[i] - anchor).squaredNorm();
+            if (distance < best) {
+                best = distance;
+                seam_choice = PointOnPerimeter{i, i, perimeter.positions[i]};
+                edge = true;
+            }
+        }
+    }
+    const bool do_staggering{!edge && staggered_inner_seams && loop.role() == ExtrusionRole::Perimeter};
     const double loop_width{loop.paths.empty() ? 0.0 : loop.paths.front().width()};
 
     const ExPolygon perimeter_polygon{Geometry::scaled(perimeter.positions)};
@@ -335,6 +365,9 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
         region->config().scarf_seam_placement == ScarfSeamPlacement::everywhere
         || (region->config().scarf_seam_placement == ScarfSeamPlacement::countours && !perimeter.is_hole)
     };
+    // Hybrid modes opt into scarf on contours even with the default placement.
+    if (hybrid)
+        place_scarf_seam = !edge && (!perimeter.is_hole || place_scarf_seam);
     const bool is_smooth{
         seam_choice.previous_index != seam_choice.next_index ||
         perimeter.angle_types[seam_choice.previous_index] == Perimeters::AngleType::smooth
@@ -368,6 +401,22 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
         scarf.start_height = std::min(region->config().scarf_seam_start_height.get_abs_value(1.0), 1.0);
 
         const double offset{scarf.entire_loop ? 0.0 : region->config().scarf_seam_length.value};
+        // Nearest picks the desired start. Advance the end so the ramp starts there.
+        if (mode == spEdgeFast && offset > 0.0 && loop.role() != ExtrusionRole::Perimeter &&
+            std::all_of(perimeter.point_types.begin(), perimeter.point_types.end(),
+                [](auto t) { return t == Perimeters::PointType::common; }) &&
+            std::none_of(perimeter.point_classifications.begin(), perimeter.point_classifications.end(),
+                [](auto c) { return c == Perimeters::PointClassification::overhang; })) {
+            const auto opposite = offset_direction == Geometry::Direction1D::forward ?
+                Geometry::Direction1D::backward : Geometry::Direction1D::forward;
+            if (auto end = offset_along_perimeter(seam_choice, perimeter, offset, opposite, offset_stop_condition)) {
+                if (perimeter.angle_types[end->previous_index] == Perimeters::AngleType::smooth &&
+                    perimeter.angle_types[end->next_index] == Perimeters::AngleType::smooth) {
+                    seam_choice = *end;
+                    std::tie(loop_line_index, loop_point) = project_to_extrusion_loop(seam_choice, perimeter, distancer);
+                }
+            }
+        }
         const std::optional<PointOnPerimeter> outter_scarf_start_point{offset_along_perimeter(
             seam_choice,
             perimeter,
@@ -544,14 +593,14 @@ boost::variant<Point, Scarf::Scarf> Placer::place_seam(
 
     const bool thick_bridges{po->config().thick_bridges.value};
 
-    if (po->config().seam_position.value == spNearest) {
+    if (po->config().seam_position.value == spNearest || po->config().seam_position.value == spEdgeFast) {
         const std::vector<Perimeters::BoundedPerimeter> &perimeters{
             this->perimeters_per_layer.at(po)[layer_index]};
         const auto [seam_choice, perimeter_index] =
             place_seam_near(perimeters, loop, last_pos, this->params.max_nearest_detour);
         return finalize_seam_position(
             loop, region, seam_choice, perimeters[perimeter_index].perimeter,
-            this->params.staggered_inner_seams, flipped, thick_bridges
+            this->params.staggered_inner_seams, flipped, thick_bridges, po->config().seam_position.value, last_pos
         );
     } else {
         const std::vector<SeamPerimeterChoice> &seams_on_perimeters{this->seams_per_object.at(po)[layer_index]};
@@ -569,7 +618,7 @@ boost::variant<Point, Scarf::Scarf> Placer::place_seam(
                                                                seams_on_perimeters[0]};
                 return finalize_seam_position(
                     loop, region, seam_perimeter_choice.choice, seam_perimeter_choice.perimeter,
-                    this->params.staggered_inner_seams, flipped, thick_bridges
+                    this->params.staggered_inner_seams, flipped, thick_bridges, po->config().seam_position.value, last_pos
                 );
             }
         }
@@ -578,7 +627,7 @@ boost::variant<Point, Scarf::Scarf> Placer::place_seam(
             choose_closest_seam(seams_on_perimeters, Geometry::to_polygon(loop))};
         return finalize_seam_position(
             loop, region, seam_perimeter_choice.choice, seam_perimeter_choice.perimeter,
-            this->params.staggered_inner_seams, flipped, thick_bridges
+            this->params.staggered_inner_seams, flipped, thick_bridges, po->config().seam_position.value, last_pos
         );
     }
 }
