@@ -12,13 +12,13 @@ OutputDir=Output
 OutputBaseFilename=PrusaSlicer_2.9.8_HybridScarf_V2_Update_x64
 WizardStyle=modern
 [Files]
-Source: "C:\b\src\Release\prusa-slicer.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "C:\b\src\Release\PrusaSlicer.dll"; DestDir: "{app}"; Flags: ignoreversion
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Target, Backup, Version: String;
 begin
-  Target := ExpandConstant('{app}\prusa-slicer.dll');
+  Target := ExpandConstant('{app}\PrusaSlicer.dll');
   Backup := Target + '.before-hybrid';
   Result := 'Select the existing PrusaSlicer 2.9.8 x64 installation folder.';
   if not FileExists(Target) then Exit;
