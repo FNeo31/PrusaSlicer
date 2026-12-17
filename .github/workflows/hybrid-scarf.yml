@@ -1,0 +1,34 @@
+name: Hybrid Scarf Windows x64
+on:
+  push:
+    branches: [codex/hybrid-scarf-2.9.8]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install cmake==3.31.6
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: C:/psdeps
+          key: ps298-vs17-${{ hashFiles('deps/**') }}
+      - if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          cmake -S deps -B C:/d -G "Visual Studio 17 2022" -A x64 -DDESTDIR=C:/psdeps
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build C:/d --config Release --parallel 3
+      - run: |
+          cmake -S . -B C:/b -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH=C:/psdeps/usr/local -DSLIC3R_BUILD_TESTS=OFF -DCMAKE_CONFIGURATION_TYPES=Release
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build C:/b --config Release --parallel 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HybridScarf-Windows
+          path: C:/b/src/Release/*.exe
+          if-no-files-found: error
