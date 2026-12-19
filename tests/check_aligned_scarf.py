@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Scarf opt-in with Aligned using actual G-code from a PrusaSlicer build."""
+"""Check Scarf opt-in across all seven seam modes using exported G-code."""
 import argparse
 import math
 import re
@@ -61,19 +61,24 @@ def main():
         work = Path(workdir)
         model = work / "Cylinder.stl"
         make_cylinder(model)
-        counts = {}
-        for scarf in ("nowhere", "contours"):
-            out = work / (scarf + ".gcode")
-            subprocess.run([str(args.slicer.resolve()), "--datadir", str(work / "data"),
-                            "--export-gcode", "--seam-position", "aligned",
-                            "--scarf-seam-placement", scarf, "--scarf-seam-length", "10",
-                            "--scarf-seam-start-height", "0%", "--output", str(out), str(model)],
-                           check=True)
-            with out.open(encoding="utf-8", errors="replace") as stream:
-                counts[scarf] = count_ramp_moves(stream)
-        print(f"External-perimeter extrusion moves with Z change: {counts}")
-        if counts["nowhere"] or not counts["contours"]:
-            raise SystemExit("FAIL: expected ramps with Scarf on, and none with Scarf off.")
+        failures = []
+        for mode in ("random", "nearest", "aligned", "rear", "edgealigned", "edgerandom", "edgefast"):
+            counts = {}
+            for scarf in ("nowhere", "contours"):
+                out = work / f"{mode}-{scarf}.gcode"
+                subprocess.run([str(args.slicer.resolve()), "--datadir", str(work / "data"),
+                                "--export-gcode", "--seam-position", mode,
+                                "--scarf-seam-placement", scarf, "--scarf-seam-length", "10",
+                                "--scarf-seam-start-height", "0%", "--output", str(out), str(model)],
+                               check=True)
+                with out.open(encoding="utf-8", errors="replace") as stream:
+                    counts[scarf] = count_ramp_moves(stream)
+            print(f"{mode}: external-perimeter extrusion moves with Z change: {counts}")
+            if counts["nowhere"] or not counts["contours"]:
+                failures.append(mode)
+        if failures:
+            raise SystemExit("FAIL: expected ramps with Scarf on, and none with Scarf off: " +
+                             ", ".join(failures))
 
 if __name__ == "__main__":
     main()
