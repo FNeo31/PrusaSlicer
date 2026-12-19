@@ -292,6 +292,7 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
         Vec2d anchor = seam_choice.position;
         if (mode == spEdgeFast)
             anchor = unscaled(nozzle);
+        bool best_is_concave = false;
         double best = std::numeric_limits<double>::max();
         for (size_t i = 0; i < perimeter.positions.size(); ++i) {
             if (perimeter.angle_types[i] == AngleType::smooth ||
@@ -301,7 +302,11 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
                 perimeter.point_classifications[i] == PointClassification::overhang)
                 continue;
             const double distance = (perimeter.positions[i] - anchor).squaredNorm();
-            if (distance < best) {
+            // Hide the seam in a recess before applying the mode's distance preference.
+            const bool is_concave = perimeter.angle_types[i] == AngleType::concave;
+            if (!edge || (is_concave && !best_is_concave) ||
+                (is_concave == best_is_concave && distance < best)) {
+                best_is_concave = is_concave;
                 best = distance;
                 seam_choice = PointOnPerimeter{i, i, perimeter.positions[i]};
                 edge = true;
