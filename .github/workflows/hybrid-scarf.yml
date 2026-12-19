@@ -43,6 +43,8 @@ jobs:
           if (!(Test-Path portable/PrusaSlicer.dll)) { throw 'Missing DLL' }
           & ./portable/prusa-slicer-console.exe --help
           if ($LASTEXITCODE) { exit 1 }
+      - name: Verify Scarf opt-in with all seven seam positions
+        run: python tests/check_aligned_scarf.py portable/prusa-slicer-console.exe
       - uses: actions/upload-artifact@v4
         with:
           name: PrusaSlicer-2.9.8-HybridScarf-Portable
