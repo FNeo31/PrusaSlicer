@@ -283,8 +283,7 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
     using Perimeters::PointOnPerimeter;
 
     const Polygon loop_polygon{Geometry::to_polygon(loop)};
-    const bool prefer_corners = mode == spAligned || mode == spEdgeAligned ||
-                                mode == spEdgeRandom || mode == spEdgeFast;
+    const bool prefer_corners = mode == spEdgeAligned || mode == spEdgeRandom || mode == spEdgeFast;
     bool edge = false;
     if (prefer_corners) {
         using namespace Perimeters;
