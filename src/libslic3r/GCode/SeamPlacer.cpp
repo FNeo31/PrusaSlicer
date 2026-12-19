@@ -300,8 +300,13 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
         // not necessarily a sharp turn at one sampled vertex.
         const std::vector<double> medium = Geometry::get_vertex_angles(perimeter.positions, 1.25 * arm);
         const std::vector<double> broad = Geometry::get_vertex_angles(perimeter.positions, 2.45 * arm);
+        // Outer contours are CCW and hole contours CW: material is on the
+        // left in both cases. Geometry::get_vertex_angles() returns the
+        // negative of atan2(cross, dot), i.e. positive for a right turn.
+        // Convert to material-relative turns here, without changing the
+        // legacy angle classifications used by the original seam modes.
         const bool localized_recess = std::any_of(medium.begin(), medium.end(),
-            [](double a) { return a > deg2rad(-18.0); }); // not an evenly curved small hole
+            [](double a) { return -a > deg2rad(-18.0); }); // not an evenly curved small hole
         const size_t count = perimeter.positions.size();
         std::vector<double> recess(count, 0.0);
         const auto eligible = [&](size_t i) {
@@ -311,21 +316,20 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
         };
         for (size_t i = 0; i < count; ++i) {
             if (!eligible(i)) continue;
-            const double small = perimeter.angles[i];
-            const bool sharp = small <= deg2rad(-15.0) &&
-                (perimeter.angle_types[i] == AngleType::concave || broad[i] < deg2rad(-24.0));
-            const bool rounded = localized_recess && medium[i] <= deg2rad(-22.0) &&
-                broad[i] <= deg2rad(-36.0) && small < deg2rad(3.0);
+            const double small_turn = -perimeter.angles[i];
+            const double medium_turn = -medium[i], broad_turn = -broad[i];
+            const bool sharp = small_turn <= deg2rad(-15.0) && broad_turn < deg2rad(-24.0);
+            const bool rounded = localized_recess && medium_turn <= deg2rad(-22.0) &&
+                broad_turn <= deg2rad(-36.0) && small_turn < deg2rad(3.0);
             if (sharp || rounded)
-                recess[i] = std::max(-small, 0.55 * -medium[i] + 0.45 * -broad[i]);
+                recess[i] = std::max(-small_turn, 0.55 * -medium_turn + 0.45 * -broad_turn);
         }
         bool best_is_recess = false;
         double best = std::numeric_limits<double>::max();
         for (size_t i = 0; i < count; ++i) {
             if (!eligible(i)) continue;
             const bool concave = recess[i] > 0;
-            const bool convex = perimeter.angle_types[i] == AngleType::convex &&
-                perimeter.angles[i] >= deg2rad(30.0);
+            const bool convex = -perimeter.angles[i] >= deg2rad(30.0);
             if (!concave && !convex) continue;
             if (concave) {
                 // Pick the middle of the same recess, not the shallower shoulder.
