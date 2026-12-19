@@ -283,9 +283,10 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
     using Perimeters::PointOnPerimeter;
 
     const Polygon loop_polygon{Geometry::to_polygon(loop)};
-    const bool hybrid = mode == spEdgeAligned || mode == spEdgeRandom || mode == spEdgeFast;
+    const bool prefer_corners = mode == spAligned || mode == spEdgeAligned ||
+                                mode == spEdgeRandom || mode == spEdgeFast;
     bool edge = false;
-    if (hybrid) {
+    if (prefer_corners) {
         using namespace Perimeters;
         const bool painted = std::find(perimeter.point_types.begin(), perimeter.point_types.end(),
                                        PointType::enforcer) != perimeter.point_types.end();
@@ -366,13 +367,11 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
         }
     }
 
-    bool place_scarf_seam {
-        region->config().scarf_seam_placement == ScarfSeamPlacement::everywhere
-        || (region->config().scarf_seam_placement == ScarfSeamPlacement::countours && !perimeter.is_hole)
-    };
-    // Hybrid modes opt into scarf on contours even with the default placement.
-    if (hybrid)
-        place_scarf_seam = !edge && (!perimeter.is_hole || place_scarf_seam);
+    // A corner takes precedence, but no mode may enable scarf on its own.
+    const auto scarf_placement = region->config().scarf_seam_placement.value;
+    bool place_scarf_seam = !edge &&
+        (scarf_placement == ScarfSeamPlacement::everywhere ||
+         (scarf_placement == ScarfSeamPlacement::countours && !perimeter.is_hole));
     const bool is_smooth{
         seam_choice.previous_index != seam_choice.next_index ||
         perimeter.angle_types[seam_choice.previous_index] == Perimeters::AngleType::smooth
