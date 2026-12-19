@@ -2922,9 +2922,9 @@ void PrintConfigDef::init_fff_params()
         { "nearest",    L("Nearest") },
         { "aligned",    L("Aligned") },
         { "rear",       L("Rear") },
-        { "edgealigned", L("Aligned corners") },
-        { "edgerandom",  L("Random corners") },
-        { "edgefast",    L("Fast corners") }
+        { "edgealigned", L("Edges + Align") },
+        { "edgerandom",  L("Edges + Random") },
+        { "edgefast",    L("Edges + Fast") }
     });
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<SeamPosition>(spAligned));
@@ -2940,7 +2940,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Scarf joint placement");
     def->category = L("Layers and Perimeters");
     def->tooltip = L("Where to place scarf joint seam. It is off unless enabled here. "
-                     "In Aligned and corner modes, an eligible corner takes precedence over scarf.");
+                     "In Edges + modes, an eligible corner takes precedence over scarf.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<ScarfSeamPlacement>(ScarfSeamPlacement::nowhere));
     def->set_enum<ScarfSeamPlacement>({
