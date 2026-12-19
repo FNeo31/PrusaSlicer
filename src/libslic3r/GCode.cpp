@@ -2446,6 +2446,8 @@ struct SmoothPathGenerator
                 boost::variant<Point, Seams::Scarf::Scarf> seam{
                     this->seam_placer
                         .place_seam(layer, region, *loop, extrusion_reference.flipped(), previous_point)};
+                if (auto *scarf = boost::get<Seams::Scarf::Scarf>(&seam); scarf != nullptr && enable_loop_clipping)
+                    scarf->seam_gap_distance = get_seam_gap_distance_value(config, extruder_id);
                 std::tie(result, wipe_offset) = split_with_seam(
                     *loop, seam, extrusion_reference.flipped(), smooth_path_cache,
                     scaled_resolution, seam_point_merge_distance_threshold
@@ -2460,13 +2462,15 @@ struct SmoothPathGenerator
             // Clip the path to avoid the extruder to get exactly on the first point of the
             // loop; if polyline was shorter than the clipping distance we'd get a null
             // polyline, so we discard it in that case.
-            if (const double extrusion_clipping = get_seam_gap_distance_value(config, extruder_id); enable_loop_clipping && extrusion_clipping > 0.) {
+            // A scarf already handles its gap between the complementary passes. Do not truncate it in XY.
+            if (const double extrusion_clipping = get_seam_gap_distance_value(config, extruder_id);
+                wipe_offset == 0 && enable_loop_clipping && extrusion_clipping > 0.) {
                 clip_end(
                     result,
                     scaled<double>(extrusion_clipping),
                     scaled<double>(GCode::ExtrusionOrder::min_gcode_segment_length)
                 );
-            } else if (enable_loop_clipping && extrusion_clipping < 0.) {
+            } else if (wipe_offset == 0 && enable_loop_clipping && extrusion_clipping < 0.) {
                 // Extend the extrusion slightly after the seam.
                 const double      smooth_path_extension_length     = -1. * scaled<double>(extrusion_clipping);
                 const double      smooth_path_extension_cut_length = length(result) - smooth_path_extension_length;

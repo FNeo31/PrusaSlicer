@@ -175,11 +175,14 @@ GCode::SmoothPath lineary_increase_extrusion_height(
 }
 
 GCode::SmoothPath lineary_readuce_extrusion_amount(
-    GCode::SmoothPath &&smooth_path
+    GCode::SmoothPath &&smooth_path, const double scaled_gap
 ) {
     GCode::SmoothPath result{std::move(smooth_path)};
     const double length{get_length(result)};
     double distance{0};
+    // Keep the original gap setting in XY units; project it onto the height of the ramp.
+    // Fade the clearance at both ends so the transition has no abrupt step in extrusion.
+    const double gap_fraction = length > 0. ? std::clamp(scaled_gap / length, 0., 0.25) : 0.;
 
     std::optional<Point> previous_point{};
     for (GCode::SmoothPathElement &element : result) {
@@ -192,7 +195,9 @@ GCode::SmoothPath lineary_readuce_extrusion_amount(
                 if (distance >= length) {
                     segment.e_fraction = 0.0;
                 } else {
-                    segment.e_fraction = 1.0 - distance / length;
+                    const double progress = distance / length;
+                    const double relief = std::min({gap_fraction, progress, 1.0 - progress});
+                    segment.e_fraction = 1.0 - progress - relief;
                 }
             }
             previous_point = segment.point;
@@ -206,7 +211,8 @@ GCode::SmoothPath elevate_scarf(
     const ExtrusionPaths &paths,
     const std::size_t scarf_paths_count,
     const std::function<GCode::SmoothPath(tcb::span<const ExtrusionPath>)> &apply_smoothing,
-    const double start_height
+    const double start_height,
+    const double scaled_gap
 ) {
     const auto scarf_at_start{tcb::span{paths}.first(scarf_paths_count)};
     GCode::SmoothPath first_segment{convert_to_smooth(scarf_at_start)};
@@ -221,7 +227,7 @@ GCode::SmoothPath elevate_scarf(
     const auto scarf_at_end{tcb::span{paths}.last(scarf_paths_count)};
     GCode::SmoothPath last_segment{convert_to_smooth(scarf_at_end)};
     last_segment =
-        lineary_readuce_extrusion_amount(std::move(last_segment));
+        lineary_readuce_extrusion_amount(std::move(last_segment), scaled_gap);
 
     first_segment.insert(first_segment.end(), middle_segment.begin(), middle_segment.end());
     first_segment.insert(first_segment.end(), last_segment.begin(), last_segment.end());
@@ -364,7 +370,8 @@ std::pair<GCode::SmoothPath, std::size_t> add_scarf_seam(
     paths.reserve(paths.size() + scarf_paths_count);
     std::copy_n(paths.begin(), scarf_paths_count, std::back_inserter(paths));
 
-    GCode::SmoothPath smooth_path{Impl::elevate_scarf(paths, scarf_paths_count, apply_smoothing, scarf.start_height)};
+    GCode::SmoothPath smooth_path{Impl::elevate_scarf(paths, scarf_paths_count, apply_smoothing, scarf.start_height,
+                                                        scaled<double>(scarf.seam_gap_distance))};
     return {std::move(smooth_path), scarf_paths_count};
 }
 } // namespace Slic3r::Seams::Scarf

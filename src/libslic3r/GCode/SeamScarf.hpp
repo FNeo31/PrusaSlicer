@@ -19,6 +19,7 @@ struct Scarf
     double max_segment_length{};
     bool entire_loop{};
     double start_height{};
+    double seam_gap_distance{}; // mm, as for the conventional seam gap
 };
 
 using SmoothingFunction = std::function<GCode::SmoothPath(tcb::span<const ExtrusionPath>)>;
@@ -61,14 +62,15 @@ GCode::SmoothPath lineary_increase_extrusion_height(
 );
 
 GCode::SmoothPath lineary_readuce_extrusion_amount(
-    GCode::SmoothPath &&smooth_path
+    GCode::SmoothPath &&smooth_path, const double scaled_gap = 0.
 );
 
 GCode::SmoothPath elevate_scarf(
     const ExtrusionPaths &paths,
     const std::size_t scarf_paths_count,
     const SmoothingFunction &apply_smoothing,
-    const double start_height
+    const double start_height,
+    const double scaled_gap = 0.
 );
 
 std::optional<PathPoint> get_point_offset_from_end(const ExtrusionPaths &paths, const double length);
