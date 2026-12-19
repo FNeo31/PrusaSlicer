@@ -1,7 +1,7 @@
 name: Hybrid Scarf Windows x64
 on:
   push:
-    branches: [codex/hybrid-scarf-2.9.8, drago/scarf-folga-diagonal]
+    branches: [codex/hybrid-scarf-2.9.8, drago/scarf-folga-diagonal, drago/scarf-cantos-concavos]
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,6 +47,8 @@ jobs:
         run: python tests/check_aligned_scarf.py portable/prusa-slicer-console.exe
       - name: Verify diagonal Scarf gap and matching XY paths
         run: python tests/check_scarf_diagonal_gap.py portable/prusa-slicer-console.exe
+      - name: Verify concave corners on rounded profiles and bundled Benchy
+        run: python tests/check_concave_seams.py portable/prusa-slicer-console.exe resources/shapes/3DBenchy.stl
       - uses: actions/upload-artifact@v4
         with:
           name: PrusaSlicer-2.9.8-HybridScarf-Portable
@@ -61,3 +63,4 @@ jobs:
           name: HybridScarf-Windows
           path: Output/*.exe
           if-no-files-found: error
+

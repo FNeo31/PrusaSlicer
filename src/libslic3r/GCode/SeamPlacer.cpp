@@ -5,6 +5,8 @@
 ///|/ PrusaSlicer is released under the terms of the AGPLv3 or higher
 ///|/
 
+#include <algorithm>
+
 #include <boost/filesystem/operations.hpp>
 #include <boost/property_tree/json_parser.hpp>
 
@@ -285,28 +287,60 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
     const Polygon loop_polygon{Geometry::to_polygon(loop)};
     const bool prefer_corners = mode == spEdgeAligned || mode == spEdgeRandom || mode == spEdgeFast;
     bool edge = false;
-    if (prefer_corners) {
+    if (prefer_corners && perimeter.positions.size() >= 3) {
         using namespace Perimeters;
+        using Slic3r::Geometry::deg2rad;
         const bool painted = std::find(perimeter.point_types.begin(), perimeter.point_types.end(),
                                        PointType::enforcer) != perimeter.point_types.end();
         Vec2d anchor = seam_choice.position;
-        if (mode == spEdgeFast)
-            anchor = unscaled(nozzle);
-        bool best_is_concave = false;
+        if (mode == spEdgeFast) anchor = unscaled(nozzle);
+        const double nozzle_width = loop.paths.empty() ? 0.45 : loop.paths.front().width();
+        const double arm = std::clamp(nozzle_width, 0.36, 0.72);
+        // A rounded recess is a change of heading over several short segments,
+        // not necessarily a sharp turn at one sampled vertex.
+        const std::vector<double> medium = Geometry::get_vertex_angles(perimeter.positions, 1.25 * arm);
+        const std::vector<double> broad = Geometry::get_vertex_angles(perimeter.positions, 2.45 * arm);
+        const bool localized_recess = std::any_of(medium.begin(), medium.end(),
+            [](double a) { return a > deg2rad(-18.0); }); // not an evenly curved small hole
+        const size_t count = perimeter.positions.size();
+        std::vector<double> recess(count, 0.0);
+        const auto eligible = [&](size_t i) {
+            return perimeter.point_types[i] != PointType::blocker &&
+                (!painted || perimeter.point_types[i] == PointType::enforcer) &&
+                perimeter.point_classifications[i] != PointClassification::overhang;
+        };
+        for (size_t i = 0; i < count; ++i) {
+            if (!eligible(i)) continue;
+            const double small = perimeter.angles[i];
+            const bool sharp = small <= deg2rad(-15.0) &&
+                (perimeter.angle_types[i] == AngleType::concave || broad[i] < deg2rad(-24.0));
+            const bool rounded = localized_recess && medium[i] <= deg2rad(-22.0) &&
+                broad[i] <= deg2rad(-36.0) && small < deg2rad(3.0);
+            if (sharp || rounded)
+                recess[i] = std::max(-small, 0.55 * -medium[i] + 0.45 * -broad[i]);
+        }
+        bool best_is_recess = false;
         double best = std::numeric_limits<double>::max();
-        for (size_t i = 0; i < perimeter.positions.size(); ++i) {
-            if (perimeter.angle_types[i] == AngleType::smooth ||
-                std::abs(perimeter.angles[i]) < Slic3r::Geometry::deg2rad(30.0) ||
-                perimeter.point_types[i] == PointType::blocker ||
-                (painted && perimeter.point_types[i] != PointType::enforcer) ||
-                perimeter.point_classifications[i] == PointClassification::overhang)
-                continue;
+        for (size_t i = 0; i < count; ++i) {
+            if (!eligible(i)) continue;
+            const bool concave = recess[i] > 0;
+            const bool convex = perimeter.angle_types[i] == AngleType::convex &&
+                perimeter.angles[i] >= deg2rad(30.0);
+            if (!concave && !convex) continue;
+            if (concave) {
+                // Pick the middle of the same recess, not the shallower shoulder.
+                // Keep the mode's distance preference between distinct recesses.
+                const size_t prev = (i + count - 1) % count, next = (i + 1) % count;
+                const auto deeper_near = [&](size_t j) {
+                    return recess[j] > recess[i] + deg2rad(5.0) &&
+                        (perimeter.positions[i] - perimeter.positions[j]).squaredNorm() < 3.24 * arm * arm;
+                };
+                if (deeper_near(prev) || deeper_near(next)) continue;
+            }
             const double distance = (perimeter.positions[i] - anchor).squaredNorm();
-            // Hide the seam in a recess before applying the mode's distance preference.
-            const bool is_concave = perimeter.angle_types[i] == AngleType::concave;
-            if (!edge || (is_concave && !best_is_concave) ||
-                (is_concave == best_is_concave && distance < best)) {
-                best_is_concave = is_concave;
+            if (!edge || (concave && !best_is_recess) ||
+                (concave == best_is_recess && distance < best)) {
+                best_is_recess = concave;
                 best = distance;
                 seam_choice = PointOnPerimeter{i, i, perimeter.positions[i]};
                 edge = true;
@@ -321,8 +355,16 @@ boost::variant<Point, Scarf::Scarf> finalize_seam_position(
     const Linesf loop_lines{to_unscaled_linesf({ExPolygon{loop_polygon}})};
     const AABBTreeLines::LinesDistancer<Linef> distancer{loop_lines};
 
-    auto [loop_line_index, loop_point]{
-        project_to_extrusion_loop(seam_choice, perimeter, distancer)};
+    auto [loop_line_index, loop_point] = [&]() -> std::pair<std::size_t, Vec2d> {
+        if (edge) {
+            // At a recess, offsetting along an averaged vertex normal can put
+            // the start on the neighbouring wall. Use the actual toolpath.
+            auto [unused_distance, line_index, position] =
+                distancer.distance_from_lines_extra<false>(seam_choice.position);
+            return {line_index, position};
+        }
+        return project_to_extrusion_loop(seam_choice, perimeter, distancer);
+    }();
 
     const Geometry::Direction1D offset_direction{get_direction(flipped, perimeter_polygon, loop)};
 
@@ -635,3 +677,4 @@ boost::variant<Point, Scarf::Scarf> Placer::place_seam(
     }
 }
 } // namespace Slic3r::Seams
+
