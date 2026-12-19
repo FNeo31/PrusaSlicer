@@ -52,6 +52,8 @@ jobs:
       - name: Build update
         run: |
           & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" HybridScarf.iss
+      - name: Test updater, repeat update, and wrong-version refusal
+        run: pwsh -NoProfile -File tests/check_hybrid_updater.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: HybridScarf-Windows
