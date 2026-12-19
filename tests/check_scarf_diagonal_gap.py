@@ -54,14 +54,32 @@ def main():
         model = tmp / "Cylinder.stl"
         make_cylinder(model)
         pairs = {}
-        for gap in (0, .12):
-            out = tmp / f"gap-{gap}.gcode"
-            subprocess.run([slicer, "--datadir", str(tmp / "data"), "--export-gcode",
-                            "--seam-position", "edgealigned", "--scarf-seam-placement", "contours",
-                            "--scarf-seam-length", "3", "--seam-gap-distance", str(gap),
+        # The default filament override can mask the global seam-gap option on both runs.
+        # Test both explicit inheritance and override precedence independently.
+        cases = {
+            "no-gap": ("0", "nil"),
+            "global-gap": ("0.12", "nil"),
+            "filament-gap": ("0", "0.12"),
+            "filament-zero": ("0.12", "0"),
+        }
+        for name, (gap, override) in cases.items():
+            settings = tmp / f"{name}.ini"
+            settings.write_text(f"seam_gap_distance = {gap}\nfilament_seam_gap_distance = {override}\n",
+                                encoding="utf-8")
+            out = tmp / f"{name}.gcode"
+            subprocess.run([slicer, "--datadir", str(tmp / "data"), "--load", str(settings),
+                            "--export-gcode", "--seam-position", "edgealigned",
+                            "--scarf-seam-placement", "contours", "--scarf-seam-length", "3",
                             "--output", str(out), str(model)], check=True)
-            pairs[gap] = read_pairs(out)
-        baseline, clearance = pairs[0], pairs[.12]
+            desc = [line for line in out.read_text(errors="replace").splitlines()
+                    if line.startswith(("; seam_gap_distance =", "; filament_seam_gap_distance ="))]
+            print(f"{name}: {desc}", flush=True)
+            pairs[name] = read_pairs(out)
+        baseline, clearance = pairs["no-gap"], pairs["global-gap"]
+        if pairs["filament-zero"] != baseline:
+            raise AssertionError("Zero filament override did not take precedence")
+        if pairs["filament-gap"] != clearance:
+            raise AssertionError("Filament override did not match equivalent global gap")
         shared = baseline.keys() & clearance.keys()
         if len(shared) < 10:
             raise AssertionError("Not enough matching ramp segments")
