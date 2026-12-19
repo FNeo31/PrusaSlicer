@@ -107,12 +107,14 @@ def geometric_recesses(path):
         return math.degrees(math.atan2(sign*(x*v-y*u),x*u+y*v))
     return [p[i] for i in range(len(p)) if turn(i,.45)<-19 and turn(i,.9)<-32]
 
-def slice_model(slicer,work,model,mode,engine,settings):
+def slice_model(slicer,work,model,mode,engine,settings,center='20,20'):
     out=work/f'{model.stem}-{mode}-{engine}.gcode'
     subprocess.run([str(slicer),'--datadir',str(work/'data'),'--load',str(settings),
-        '--export-gcode','--center','20,20','--perimeter-generator',engine,
+        '--export-gcode','--center',center,'--perimeter-generator',engine,
         '--seam-position',mode,'--scarf-seam-placement','nowhere','--output',str(out),str(model)],
         check=True)
+    if not out.is_file():
+        raise AssertionError(f'No G-code for {model.name} at bed center {center} ({engine}/{mode})')
     return list(exterior_loops(out.read_text(errors='replace').splitlines()))
 
 def main():
@@ -138,7 +140,9 @@ def main():
         # on the full Benchy at least some multi-layer exterior recesses are
         # selected, and print the measurements for inspection.
         for mode in ('edgealigned','edgerandom','edgefast'):
-            loops=slice_model(q.slicer.resolve(),work,q.benchy.resolve(),mode,'arachne',settings)
+            # The bundled hull is 60 mm wide and already on Z=0. Centering
+            # it at the synthetic fixture's (20, 20) sends it past X=0.
+            loops=slice_model(q.slicer.resolve(),work,q.benchy.resolve(),mode,'arachne',settings,center='100,100')
             starts=[]
             for z,p in loops:
                 if not 14.0<=z<=33.0:continue
