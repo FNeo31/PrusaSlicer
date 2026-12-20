@@ -1,0 +1,268 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <exception>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <wx/button.h>
+#include <wx/choice.h>
+#include <wx/dcbuffer.h>
+#include <wx/dialog.h>
+#include <wx/filedlg.h>
+#include <wx/panel.h>
+#include <wx/msgdlg.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/utils.h>
+
+#include "GUI_App.hpp"
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/FileReader.hpp"
+#include "libslic3r/Model.hpp"
+
+namespace Slic3r::GUI {
+
+class NonPlanarHeadDialog final : public wxDialog {
+    AppConfig &m_config;
+    std::string m_section;
+    wxChoice *m_type = nullptr;
+    std::array<wxTextCtrl *, 6> m_fields{};
+    wxStaticText *m_info = nullptr;
+    wxPanel *m_preview = nullptr;
+    wxString m_path;
+    std::vector<std::array<Vec3d, 3>> m_preview_triangles;
+    Vec3d m_min = Vec3d::Zero(), m_max = Vec3d::Zero();
+
+    static wxString t(const char *text) { return wxString::FromUTF8(text); }
+
+    static std::string section_for(const std::string &printer)
+    {
+        const char digits[] = "0123456789abcdef";
+        std::string section = "nonplanar_head_";
+        for (const unsigned char c : printer) {
+            section += digits[c >> 4];
+            section += digits[c & 15];
+        }
+        return section;
+    }
+
+    bool number(size_t index, double &out) const
+    {
+        wxString value = m_fields[index]->GetValue();
+        value.Trim(true).Trim(false);
+        if (value.empty()) return false;
+        // Handle both decimal separators, independently of the wx locale.
+        value.Replace(",", ".");
+        unsigned separators = 0, digit_count = 0;
+        for (size_t i = 0; i < value.size(); ++i) {
+            const wxUniChar c = value[i];
+            if (c >= '0' && c <= '9') ++digit_count;
+            else if (c == '.' && ++separators == 1) {}
+            else if ((c == '+' || c == '-') && i == 0) {}
+            else return false;
+        }
+        return digit_count > 0 && value.ToCDouble(&out) && std::isfinite(out);
+    }
+
+    bool tip(Vec3d &out) const
+    {
+        for (size_t axis = 0; axis < 3; ++axis) {
+            double v = 0;
+            if (!number(axis + 2, v) || std::abs(v) > 10000.) return false;
+            out[axis] = v;
+        }
+        return true;
+    }
+
+    void paint()
+    {
+        wxAutoBufferedPaintDC dc(m_preview);
+        dc.SetBackground(wxBrush(m_preview->GetBackgroundColour()));
+        dc.Clear();
+        dc.SetTextForeground(m_preview->GetForegroundColour());
+        const wxSize size = m_preview->GetClientSize();
+        Vec3d nozzle = Vec3d::Zero();
+        const bool tip_ok = tip(nozzle);
+        for (int view = 0; view != 2; ++view) {
+            const int v = view == 0 ? 1 : 2;
+            const int left = view * (size.x / 2);
+            dc.DrawText(view == 0 ? "XY" : "XZ", left + 10, 5);
+            if (m_preview_triangles.empty()) continue;
+            const double x0 = tip_ok ? std::min(m_min.x(), nozzle.x()) : m_min.x();
+            const double x1 = tip_ok ? std::max(m_max.x(), nozzle.x()) : m_max.x();
+            const double y0 = tip_ok ? std::min(m_min[v], nozzle[v]) : m_min[v];
+            const double y1 = tip_ok ? std::max(m_max[v], nozzle[v]) : m_max[v];
+            const double scale = std::min(std::max(2, size.x / 2 - 42) / std::max(0.1, x1 - x0),
+                                          std::max(2, size.y - 56) / std::max(0.1, y1 - y0));
+            const auto project = [&](const Vec3d &p) {
+                return wxPoint(left + size.x / 4 + int((p.x() - (x0 + x1) / 2) * scale),
+                               size.y / 2 + 8 - int((p[v] - (y0 + y1) / 2) * scale));
+            };
+            dc.SetPen(wxPen(wxColour(87, 136, 158)));
+            for (const auto &tri : m_preview_triangles) {
+                const wxPoint p[] = {project(tri[0]), project(tri[1]), project(tri[2]), project(tri[0])};
+                dc.DrawLines(4, p);
+            }
+            if (tip_ok) {
+                const auto p = project(nozzle);
+                dc.SetPen(wxPen(wxColour(228, 90, 31), 2));
+                dc.DrawLine(p.x - 7, p.y, p.x + 8, p.y);
+                dc.DrawLine(p.x, p.y - 7, p.x, p.y + 8);
+            }
+        }
+        if (m_preview_triangles.empty())
+            dc.DrawText(t("Importa um STL ou STEP para ver a geometria."), 10, 40);
+    }
+
+    void load_head(const wxString &path)
+    {
+        const wxString ext = path.AfterLast('.').Lower();
+        if (ext != "stl" && ext != "step" && ext != "stp")
+            throw std::runtime_error("Formato esperado: STL, STEP ou STP.");
+        wxBusyCursor busy;
+        Model model = FileReader::load_model(into_u8(path));
+        const TriangleMesh mesh = model.mesh();
+        if (mesh.empty())
+            throw std::runtime_error("O modelo não contém geometria.");
+        for (const auto &vertex : mesh.its.vertices)
+            if (!vertex.allFinite() || vertex.cwiseAbs().maxCoeff() > 100000.f)
+                throw std::runtime_error("Coordenadas inválidas ou fora dos limites.");
+        const auto bounds = mesh.bounding_box();
+        const Vec3d dims = bounds.max - bounds.min;
+        if ((dims.array() <= 0.).any())
+            throw std::runtime_error("O modelo não tem dimensão nas três direções.");
+        std::vector<std::array<Vec3d, 3>> preview;
+        const size_t count = mesh.its.indices.size();
+        const size_t stride = std::max<size_t>(1, (count + 2499) / 2500);
+        for (size_t i = 0; i < count; i += stride) {
+            const auto &ix = mesh.its.indices[i];
+            preview.push_back({mesh.its.vertices[ix[0]].cast<double>(),
+                               mesh.its.vertices[ix[1]].cast<double>(),
+                               mesh.its.vertices[ix[2]].cast<double>()});
+        }
+        m_preview_triangles.swap(preview);
+        m_min = bounds.min;
+        m_max = bounds.max;
+        m_path = path;
+        m_info->SetLabel(wxString::Format("Modelo: %.2f x %.2f x %.2f mm (X/Y/Z)", dims.x(), dims.y(), dims.z()));
+        m_preview->Refresh();
+    }
+
+    void browse()
+    {
+        wxFileDialog picker(this, t("Importar modelo da cabeça"), "", "",
+                            "STL (*.stl)|*.stl|STEP (*.step;*.stp)|*.step;*.stp|STL / STEP|*.stl;*.step;*.stp",
+                            wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        picker.SetFilterIndex(2);
+        if (picker.ShowModal() != wxID_OK) return;
+        try {
+            load_head(picker.GetPath());
+        } catch (const std::exception &e) {
+            wxMessageBox(t("O modelo não foi importado.\n") + from_u8(e.what()), t("Importação da cabeça"), wxOK | wxICON_ERROR, this);
+        }
+    }
+
+    void save()
+    {
+        double dia = 0, exposed = 0, clearance = 0;
+        Vec3d nozzle = Vec3d::Zero();
+        if (!number(0, dia) || dia < 0.1 || dia > 3. ||
+            !number(1, exposed) || exposed <= 0. || exposed > 100. ||
+            !tip(nozzle) || !number(5, clearance) || clearance < 0.1 || clearance > 20.) {
+            wxMessageBox(t("Verifica os valores em mm: diâmetro 0,10 a 3; saliência maior que 0 e até 100; "
+                           "ponta entre -10000 e 10000; folga 0,10 a 20."),
+                         t("Valores inválidos"), wxOK | wxICON_WARNING, this);
+            return;
+        }
+        const char *keys[] = {"diameter", "exposed", "tip_x", "tip_y", "tip_z", "clearance"};
+        m_config.set(m_section, "type", std::to_string(m_type->GetSelection()));
+        for (size_t i = 0; i < m_fields.size(); ++i)
+            m_config.set(m_section, keys[i], into_u8(m_fields[i]->GetValue().Trim(true).Trim(false)));
+        m_config.set(m_section, "mesh", into_u8(m_path));
+        EndModal(wxID_OK);
+    }
+
+public:
+    NonPlanarHeadDialog(wxWindow *parent, AppConfig &config, const std::string &printer)
+        : wxDialog(parent, wxID_ANY, t("Acabamento não planar — cabeça e bico"),
+                   wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+          m_config(config), m_section(section_for(printer))
+    {
+        auto *root = new wxBoxSizer(wxVERTICAL);
+        root->Add(new wxStaticText(this, wxID_ANY, t("Perfil da impressora: ") + from_u8(printer)), 0, wxEXPAND | wxALL, 10);
+        auto *form = new wxFlexGridSizer(2, 6, 12);
+        form->AddGrowableCol(1);
+        form->Add(new wxStaticText(this, wxID_ANY, t("Tipo de bico")), 0, wxALIGN_CENTER_VERTICAL);
+        m_type = new wxChoice(this, wxID_ANY);
+        for (const char *name : {"Convencional", "Fluxo elevado / CHT", "Longo / Volcano", "Personalizado"})
+            m_type->Append(t(name));
+        const auto kind = m_config.get(m_section, "type");
+        m_type->SetSelection(kind.size() == 1 && kind[0] >= '0' && kind[0] <= '3' ? kind[0] - '0' : 0);
+        form->Add(m_type, 1, wxEXPAND);
+        const char *labels[] = {"Diâmetro do bico", "Saliência livre do bico", "Ponta X no modelo", "Ponta Y no modelo",
+                                "Ponta Z no modelo", "Folga adicional"};
+        const char *keys[] = {"diameter", "exposed", "tip_x", "tip_y", "tip_z", "clearance"};
+        const char *defaults[] = {"0.40", "2.0", "0", "0", "0", "0.50"};
+        for (size_t i = 0; i < m_fields.size(); ++i) {
+            const auto saved = m_config.get(m_section, keys[i]);
+            form->Add(new wxStaticText(this, wxID_ANY, t(labels[i]) + " (mm)"), 0, wxALIGN_CENTER_VERTICAL);
+            m_fields[i] = new wxTextCtrl(this, wxID_ANY, saved.empty() ? t(defaults[i]) : from_u8(saved));
+            form->Add(m_fields[i], 1, wxEXPAND);
+        }
+        root->Add(form, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+        auto *import = new wxButton(this, wxID_ANY, t("Importar STEP / STL..."));
+        auto *remove = new wxButton(this, wxID_ANY, t("Retirar modelo"));
+        buttons->Add(import, 0, wxRIGHT, 6);
+        buttons->Add(remove);
+        root->Add(buttons, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        m_info = new wxStaticText(this, wxID_ANY, t("Sem modelo da cabeça."));
+        root->Add(m_info, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        m_preview = new wxPanel(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(560, 190)), wxBORDER_SIMPLE);
+        m_preview->SetMinSize(FromDIP(wxSize(520, 160)));
+        m_preview->SetBackgroundStyle(wxBG_STYLE_PAINT);
+        m_preview->Bind(wxEVT_PAINT, [this](wxPaintEvent &) { paint(); });
+        m_preview->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) { m_preview->Refresh(); event.Skip(); });
+        for (auto *field : m_fields)
+            field->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { m_preview->Refresh(); });
+        root->Add(m_preview, 1, wxEXPAND | wxLEFT | wxRIGHT, 10);
+        auto *note = new wxStaticText(this, wxID_ANY,
+            t("Cruz laranja: ponta do bico no referencial do ficheiro. STL em mm; Z para cima.\n"
+              "Importa a cabeça com a orientação real (incluindo ventiladores e cobertura).\n"
+              "Esta versão guarda a configuração; não valida colisões nem gera trajetórias não planares."));
+        root->Add(note, 0, wxEXPAND | wxALL, 10);
+        auto *save_button = new wxButton(this, wxID_OK, t("Guardar"));
+        auto *cancel = new wxButton(this, wxID_CANCEL, t("Cancelar"));
+        auto *actions = new wxStdDialogButtonSizer();
+        actions->AddButton(save_button);
+        actions->AddButton(cancel);
+        actions->Realize();
+        root->Add(actions, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+        save_button->SetDefault();
+        import->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { browse(); });
+        remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+            m_path.clear();
+            m_preview_triangles.clear();
+            m_info->SetLabel(t("Sem modelo da cabeça."));
+            m_preview->Refresh();
+        });
+        save_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { save(); });
+        SetSizerAndFit(root);
+        SetMinSize(GetSize());
+        CentreOnParent();
+        m_path = from_u8(m_config.get(m_section, "mesh"));
+        if (!m_path.empty()) {
+            try { load_head(m_path); }
+            catch (const std::exception &) {
+                m_info->SetLabel(t("O modelo guardado não está acessível. Volta a importá-lo."));
+            }
+        }
+    }
+};
+
+} // namespace Slic3r::GUI

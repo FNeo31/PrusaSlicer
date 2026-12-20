@@ -66,6 +66,7 @@
 #include "Preferences.hpp"
 #include "WebViewPanel.hpp"
 #include "UserAccount.hpp"
+#include "NonPlanarHeadDialog.hpp"
 
 #ifdef _WIN32
 #include <dbt.h>
@@ -1777,7 +1778,19 @@ void MainFrame::init_menubar_as_editor()
     m_menubar->Append(windowMenu, _L("&Window"));
     if (viewMenu) m_menubar->Append(viewMenu, _L("&View"));
     // Add additional menus from C++
-    m_menubar->Append(wxGetApp().get_config_menu(this), _L("&Configuration"));
+    auto *configMenu = wxGetApp().get_config_menu(this);
+    configMenu->AppendSeparator();
+    append_menu_item(configMenu, wxID_ANY,
+        wxString::FromUTF8("Não planar: cabeça e bico..."),
+        wxString::FromUTF8("Configurar a geometria da cabeça sem alterar o fatiamento"),
+        [this](wxCommandEvent &) {
+            if (!m_plater || m_plater->printer_technology() != ptFFF) return;
+            NonPlanarHeadDialog dlg(this, *wxGetApp().app_config,
+                wxGetApp().preset_bundle->printers.get_edited_preset().name);
+            dlg.ShowModal();
+        }, "", nullptr,
+        [this]() { return m_plater != nullptr && m_plater->printer_technology() == ptFFF; }, this);
+    m_menubar->Append(configMenu, _L("&Configuration"));
     m_menubar->Append(helpMenu, _L("&Help"));
 
     SetMenuBar(m_menubar);
