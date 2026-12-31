@@ -21,6 +21,18 @@ int main()
     assert(!deserialize_head("NP1 0.4 0.15 3019"));
     assert(!deserialize_head("NP1 0.4 0.15 1 -1 -1 -0.1 1 1 2"));
     assert(!deserialize_head(packed+" trailing"));
+    auto cad=head_from_mesh(t,{0,0,0},.4,.15,.02);
+    assert(cad&&cad->mesh_padding==.02&&serialize_head(*cad).find("NP2 ")==0);
+    auto roundtrip=deserialize_head(serialize_head(*cad));assert(roundtrip&&roundtrip->mesh_padding==.02);
+    assert(deserialize_head(packed)->mesh_padding==0.); // legacy STL remains supported
+    assert(cad->bands.front().lo.x<=profile->bands.front().lo.x-.019999);
+    assert(cad->bands.front().lo.z==0.); // no below-tip geometry or translation
+    auto slightly_above=t;for(auto &tri:slightly_above)for(auto &v:tri)v.z+=.005;
+    assert(head_from_mesh(slightly_above,{0,0,0},.4,.15,.02));
+    assert(!head_from_mesh(slightly_above,{0,0,0},.4,.15));
+    auto below=t;for(auto &tri:below)for(auto &v:tri)v.z-=.005;
+    assert(!head_from_mesh(below,{0,0,0},.4,.15,.02));
+    assert(!deserialize_head("NP2 0.4 0.15 2.0 1 -1 -1 0 1 1 2"));
     Beads lower;
     assert(lower.add({{0,0,.8},{5,0,.8},.4,.6}));
     assert(lower.supports({1,.15},.8));

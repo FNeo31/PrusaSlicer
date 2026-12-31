@@ -14,6 +14,7 @@ struct HeadEnvelope {
     double nozzle_diameter = 0;
     double margin = 0;
     std::vector<Box> bands;
+    double mesh_padding=0.;
 };
 
 // Profile is data in the printer preset, not a local file or executable script.
@@ -22,6 +23,7 @@ inline bool valid_head(const HeadEnvelope &p)
 {
     if (!std::isfinite(p.nozzle_diameter) || p.nozzle_diameter < .1 || p.nozzle_diameter > 3
         || !std::isfinite(p.margin) || p.margin < 0 || p.margin > 20
+        || !std::isfinite(p.mesh_padding) || p.mesh_padding < 0 || p.mesh_padding > .1
         || p.bands.empty() || p.bands.size() > 400)
         return false;
     bool tip = false;
@@ -42,7 +44,8 @@ inline std::string serialize_head(const HeadEnvelope &p)
     std::ostringstream s;
     s.imbue(std::locale::classic());
     s.precision(17);
-    s << "NP1 " << p.nozzle_diameter << ' ' << p.margin << ' ' << p.bands.size();
+    if(p.mesh_padding>0) s << "NP2 " << p.nozzle_diameter << ' ' << p.margin << ' ' << p.mesh_padding << ' ' << p.bands.size();
+    else s << "NP1 " << p.nozzle_diameter << ' ' << p.margin << ' ' << p.bands.size();
     for (const Box &b : p.bands) s << ' ' << b.lo.x << ' ' << b.lo.y << ' ' << b.lo.z
                                      << ' ' << b.hi.x << ' ' << b.hi.y << ' ' << b.hi.z;
     return s.str();
@@ -56,8 +59,9 @@ inline std::optional<HeadEnvelope> deserialize_head(const std::string &text)
     HeadEnvelope p;
     std::size_t n = 0;
     std::string tag;
-    if (!(s>>tag>>p.nozzle_diameter>>p.margin>>n) || tag!="NP1" || n==0 || n>400)
-        return std::nullopt;
+    if (!(s>>tag>>p.nozzle_diameter>>p.margin) || (tag!="NP1"&&tag!="NP2"))return std::nullopt;
+    if(tag=="NP2"&&!(s>>p.mesh_padding))return std::nullopt;
+    if(!(s>>n)||n==0||n>400)return std::nullopt;
     p.bands.resize(n);
     for (Box &b : p.bands)
         if (!(s>>b.lo.x>>b.lo.y>>b.lo.z>>b.hi.x>>b.hi.y>>b.hi.z)) return std::nullopt;
@@ -88,17 +92,17 @@ inline std::vector<XYZ> clip_z(std::vector<XYZ> poly,double z,bool keep_above)
 // Conservative bounds for all triangles in vertical bands, relative to the tip.
 // Small bands near the tip avoid including the entire hotend in the nozzle face.
 inline std::optional<HeadEnvelope> head_from_mesh(const std::vector<Triangle> &triangles,
-    XYZ tip,double diameter,double margin)
+    XYZ tip,double diameter,double margin,double mesh_padding=0.)
 {
-    if (triangles.empty() || triangles.size()>400000 || !finite(tip))
+    if (triangles.empty() || triangles.size()>400000 || !finite(tip) || !std::isfinite(mesh_padding) || mesh_padding<0 || mesh_padding>.1)
         return std::nullopt;
-    auto p=HeadEnvelope{diameter,margin,{}};
+    auto p=HeadEnvelope{diameter,margin,{},mesh_padding};
     double max_z=-1, min_z=std::numeric_limits<double>::infinity();
     for (const auto &t:triangles) for (XYZ v:t) {
         if (!finite(v) || std::max(std::abs(v.x-tip.x),std::abs(v.y-tip.y)) > 300) return std::nullopt;
         min_z=std::min(min_z,v.z-tip.z); max_z=std::max(max_z,v.z-tip.z);
     }
-    if (min_z < -1e-6 || min_z > 1e-5 || max_z <= 1 || max_z > 300)
+    if (min_z < -1e-6 || min_z > std::max(1e-5,mesh_padding) || max_z <= 1 || max_z+mesh_padding > 300)
         return std::nullopt;
     std::vector<double> levels{0.};
     for (double z=0;z<max_z;) {
@@ -126,7 +130,15 @@ inline std::optional<HeadEnvelope> head_from_mesh(const std::vector<Triangle> &t
             }
         }
     }
-    for (auto b:bins) if(b) p.bands.push_back(*b);
+    for (auto b:bins) if(b) {
+        // STEP tessellation does not describe the exact solid boundary.
+        // Expand each derived band on every axis by the mesh uncertainty,
+        // retaining the explicit nozzle coordinate (never translate the model).
+        b->lo.x-=mesh_padding;b->lo.y-=mesh_padding;
+        b->hi.x+=mesh_padding;b->hi.y+=mesh_padding;
+        b->lo.z=std::max(0.,b->lo.z-mesh_padding);b->hi.z+=mesh_padding;
+        p.bands.push_back(*b);
+    }
     return valid_head(p) ? std::optional<HeadEnvelope>(std::move(p)) : std::nullopt;
 }
 
@@ -236,8 +248,8 @@ inline bool clear_head(const Beads &inventory,XYZ a,XYZ b,const HeadEnvelope &p,
     for(Box t:p.bands){
         // No extra margin is used in the material contact region,
         // while the configured head margin applies independently above 0.6 mm.
-        const bool tip=t.lo.z < .05 && t.hi.z<=.050001 &&
-            std::max({std::abs(t.lo.x),std::abs(t.lo.y),std::abs(t.hi.x),std::abs(t.hi.y)}) <= p.nozzle_diameter*.5+.00001;
+        const bool tip=t.lo.z < .05 && t.hi.z<=.050001+p.mesh_padding &&
+            std::max({std::abs(t.lo.x),std::abs(t.lo.y),std::abs(t.hi.x),std::abs(t.hi.y)}) <= p.nozzle_diameter*.5+p.mesh_padding+.00001;
         if(same_strand && tip)continue;
         const double margin=t.lo.z<.6 ? 0.0 : p.margin;
         // Never allow the expanded tool to touch material below the current

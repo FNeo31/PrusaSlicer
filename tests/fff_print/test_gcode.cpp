@@ -426,3 +426,27 @@ TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-cod
     c.set_key_value("nonplanar_z_fuzzy_enabled",new ConfigOptionBool(false));
     REQUIRE(Test::slice({TestMesh::cube_20x20x20},c).find("; NONPLANAR_TOP path\n")==std::string::npos);
 }
+
+
+#include "libslic3r/GCode/NonPlanarHeadImport.hpp"
+TEST_CASE("Head STEP/STL import preserves nozzle origin, direction and assembly extents", "[GCode][NonPlanar][HeadImport]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    for(const std::string ext:{"step","stl"}){
+        const auto path=(boost::filesystem::path(TEST_DATA_DIR)/("nonplanar_head_origin."+ext)).string();
+        const auto head=import_head_mesh(path); // exact path used by GUI
+        const auto b=head.mesh.bounding_box();
+        REQUIRE(b.min.x()==Catch::Approx(-1.).margin(.005));
+        REQUIRE(b.max.x()==Catch::Approx(7.).margin(.005));
+        REQUIRE(b.min.y()==Catch::Approx(-5.).margin(.005));
+        REQUIRE(b.max.y()==Catch::Approx(1.).margin(.005));
+        REQUIRE(b.min.z()==Catch::Approx(0.).margin(.00001));
+        REQUIRE(b.max.z()==Catch::Approx(6.).margin(.005));
+        REQUIRE(head.is_step==(ext=="step"));
+        auto p=head_from_mesh(head.triangles,{0,0,0},.4,.15,head.mesh_padding);
+        REQUIRE(p.has_value());
+        REQUIRE(p->mesh_padding==Catch::Approx(ext=="step"?.02:0.));
+        REQUIRE(deserialize_head(serialize_head(*p)).has_value());
+        REQUIRE_FALSE(head_from_mesh(head.triangles,{0,0,.1},.4,.15,head.mesh_padding).has_value());
+    }
+}

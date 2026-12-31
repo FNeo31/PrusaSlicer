@@ -92,7 +92,8 @@ bool load_step(const char *path, Model *model /*BBS:, ImportStepProgressFn proFn
     if (!load_step_fn)
         return false;
 
-    load_step_fn(path, &occt_object, deflections);
+    if (!load_step_fn(path, &occt_object, deflections) || occt_object.volumes.empty())
+        return false;
 
     assert(! occt_object.volumes.empty());
     
