@@ -2936,6 +2936,65 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("nonplanar_top_enabled", coBool);
+    def->label = L("Z contouring (experimental)");
+    def->category = L("Layers and Perimeters");
+    def->tooltip = L("Contour eligible top infill along the original model surface. Requires a verified head setup; uncertain or obstructed paths stay planar. Review the exported G-code.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("nonplanar_z_fuzzy_enabled", coBool);
+    def->label = L("Fuzzy skin Z (exposed tops)");
+    def->category = L("Layers and Perimeters");
+    def->tooltip = L("Optional downward texture on near-horizontal exterior top skin. Shared collision and thickness limits apply; uncertain paths remain flat. Side-wall fuzzy skin is unaffected.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("nonplanar_z_fuzzy_inherit", coBool);
+    def->label = L("Use side-wall fuzzy settings");
+    def->tooltip = L("Read existing Fuzzy Skin point distance and thickness; do not change side-wall settings. Turn off to define independent values for tops.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("nonplanar_z_fuzzy_height", coFloat);
+    def->label = L("Fuzzy Z depth");
+    def->tooltip = L("Requested downward texture depth. Effective depth is capped by the layer height, minimum thickness, maximum Z reduction and safe slope.");
+    def->sidetext = L("mm"); def->min = .005; def->max = .3;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(.06));
+
+    def = this->add("nonplanar_z_fuzzy_spacing", coFloat);
+    def->label = L("Fuzzy Z spacing");
+    def->sidetext = L("mm"); def->min = .15; def->max = 10;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(.8));
+
+    def = this->add("nonplanar_min_height", coFloat);
+    def->label = L("Minimum contoured thickness");
+    def->sidetext = L("mm");
+    def->min = .04; def->max = .3;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(.06));
+
+    def = this->add("nonplanar_max_slope", coFloat);
+    def->label = L("Maximum surface slope");
+    def->sidetext = L("degrees");
+    def->min = 1; def->max = 20;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(12.));
+
+    def = this->add("nonplanar_max_drop", coFloat);
+    def->label = L("Maximum local Z reduction");
+    def->sidetext = L("mm");
+    def->min = .02; def->max = .15;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(.10));
+
+    def = this->add("nonplanar_head_envelope", coString);
+    def->label = L("Verified head envelope");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("scarf_seam_placement", coEnum);
     def->label = L("Scarf joint placement");
     def->category = L("Layers and Perimeters");

@@ -1782,12 +1782,16 @@ void MainFrame::init_menubar_as_editor()
     configMenu->AppendSeparator();
     append_menu_item(configMenu, wxID_ANY,
         wxString::FromUTF8("Não planar: cabeça e bico..."),
-        wxString::FromUTF8("Configurar a geometria da cabeça sem alterar o fatiamento"),
+        wxString::FromUTF8("Configurar a geometria da cabeça para o modo não planar experimental"),
         [this](wxCommandEvent &) {
             if (!m_plater || m_plater->printer_technology() != ptFFF) return;
             NonPlanarHeadDialog dlg(this, *wxGetApp().app_config,
                 wxGetApp().preset_bundle->printers.get_edited_preset().name);
-            dlg.ShowModal();
+            if(dlg.ShowModal()==wxID_OK){
+                DynamicPrintConfig cfg;
+                cfg.set_key_value("nonplanar_head_envelope",new ConfigOptionString(dlg.verified_envelope()));
+                load_config(cfg);
+            }
         }, "", nullptr,
         [this]() { return m_plater != nullptr && m_plater->printer_technology() == ptFFF; }, this);
     m_menubar->Append(configMenu, _L("&Configuration"));

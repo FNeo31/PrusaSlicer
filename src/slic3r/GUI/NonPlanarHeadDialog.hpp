@@ -10,6 +10,7 @@
 
 #include <wx/button.h>
 #include <wx/choice.h>
+#include <wx/checkbox.h>
 #include <wx/dcbuffer.h>
 #include <wx/dialog.h>
 #include <wx/filedlg.h>
@@ -24,6 +25,8 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/FileReader.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/GCode/NonPlanarInventory.hpp"
+#include "libslic3r/GCode/NonPlanarHeadImport.hpp"
 
 namespace Slic3r::GUI {
 
@@ -36,7 +39,14 @@ class NonPlanarHeadDialog final : public wxDialog {
     wxPanel *m_preview = nullptr;
     wxString m_path;
     std::vector<std::array<Vec3d, 3>> m_preview_triangles;
+    std::vector<GCode::NonPlanar::Triangle> m_full_triangles;
+    wxCheckBox *m_confirm = nullptr;
+    std::string m_saved_envelope;
     Vec3d m_min = Vec3d::Zero(), m_max = Vec3d::Zero();
+    double m_mesh_padding = 0.;
+    bool m_is_step = false;
+    std::vector<GCode::NonPlanar::Box> m_preview_bands;
+
 
     static wxString t(const char *text) { return wxString::FromUTF8(text); }
 
@@ -79,6 +89,21 @@ class NonPlanarHeadDialog final : public wxDialog {
         return true;
     }
 
+    void update_head_info()
+    {
+        m_preview_bands.clear();
+        if(m_full_triangles.empty()){m_info->SetLabel(t("Sem modelo da cabeça."));return;}
+        const Vec3d dims=m_max-m_min;Vec3d nozzle;
+        if(!tip(nozzle)){m_info->SetLabel(t("Coordenadas da ponta inválidas."));return;}
+        const Vec3d lower=m_min-nozzle,upper=m_max-nozzle;
+        const bool z_ok=lower.z()>=-1e-6&&lower.z()<=std::max(1e-5,m_mesh_padding)&&upper.z()>1.;
+        m_info->SetLabel(wxString::Format("%s: %.2f x %.2f x %.2f mm | %zu triângulos\n"
+            "X [%.3f; %.3f] Y [%.3f; %.3f] Z [%.3f; %.3f] mm relativos à ponta\n"
+            "Margem de triangulação: %.3f mm | +Z: %s",m_is_step?t("STEP"):t("STL"),dims.x(),dims.y(),dims.z(),
+            m_full_triangles.size(),lower.x(),upper.x(),lower.y(),upper.y(),lower.z(),upper.z(),m_mesh_padding,
+            z_ok?t("compatível (confirma montagem)"):t("inválido — verifica a ponta")));
+    }
+
     void paint()
     {
         wxAutoBufferedPaintDC dc(m_preview);
@@ -88,25 +113,34 @@ class NonPlanarHeadDialog final : public wxDialog {
         const wxSize size = m_preview->GetClientSize();
         Vec3d nozzle = Vec3d::Zero();
         const bool tip_ok = tip(nozzle);
-        for (int view = 0; view != 2; ++view) {
-            const int v = view == 0 ? 1 : 2;
-            const int left = view * (size.x / 2);
-            dc.DrawText(view == 0 ? "XY" : "XZ", left + 10, 5);
+        for (int view = 0; view != 3; ++view) {
+            const int u = view==2 ? 1 : 0, v = view==0 ? 1 : 2;
+            const int left = view * (size.x / 3);
+            dc.DrawText(view == 0 ? "XY" : view==1 ? "XZ" : "YZ", left + 10, 5);
             if (m_preview_triangles.empty()) continue;
-            const double x0 = tip_ok ? std::min(m_min.x(), nozzle.x()) : m_min.x();
-            const double x1 = tip_ok ? std::max(m_max.x(), nozzle.x()) : m_max.x();
+            const double x0 = tip_ok ? std::min(m_min[u], nozzle[u]) : m_min[u];
+            const double x1 = tip_ok ? std::max(m_max[u], nozzle[u]) : m_max[u];
             const double y0 = tip_ok ? std::min(m_min[v], nozzle[v]) : m_min[v];
             const double y1 = tip_ok ? std::max(m_max[v], nozzle[v]) : m_max[v];
-            const double scale = std::min(std::max(2, size.x / 2 - 42) / std::max(0.1, x1 - x0),
+            const double scale = std::min(std::max(2, size.x / 3 - 25) / std::max(0.1, x1 - x0),
                                           std::max(2, size.y - 56) / std::max(0.1, y1 - y0));
             const auto project = [&](const Vec3d &p) {
-                return wxPoint(left + size.x / 4 + int((p.x() - (x0 + x1) / 2) * scale),
+                return wxPoint(left + size.x / 6 + int((p[u] - (x0 + x1) / 2) * scale),
                                size.y / 2 + 8 - int((p[v] - (y0 + y1) / 2) * scale));
             };
             dc.SetPen(wxPen(wxColour(87, 136, 158)));
             for (const auto &tri : m_preview_triangles) {
                 const wxPoint p[] = {project(tri[0]), project(tri[1]), project(tri[2]), project(tri[0])};
                 dc.DrawLines(4, p);
+            }
+            if(tip_ok&&!m_preview_bands.empty()){
+                dc.SetPen(wxPen(wxColour(58,145,78),1));dc.SetBrush(*wxTRANSPARENT_BRUSH);
+                for(const auto &band:m_preview_bands){
+                    if(view==0)continue; // elevation shows all Z bands clearly
+                    const Vec3d lo=Vec3d(band.lo.x,band.lo.y,band.lo.z)+nozzle,hi=Vec3d(band.hi.x,band.hi.y,band.hi.z)+nozzle;
+                    auto a=project(lo),b=project(hi);
+                    dc.DrawRectangle(std::min(a.x,b.x),std::min(a.y,b.y),std::max(1,std::abs(a.x-b.x)),std::max(1,std::abs(a.y-b.y)));
+                }
             }
             if (tip_ok) {
                 const auto p = project(nozzle);
@@ -119,25 +153,19 @@ class NonPlanarHeadDialog final : public wxDialog {
             dc.DrawText(t("Importa um STL ou STEP para ver a geometria."), 10, 40);
     }
 
-    void load_head(const wxString &path)
+    void load_head(const wxString &path, bool fresh=false)
     {
         const wxString ext = path.AfterLast('.').Lower();
         if (ext != "stl" && ext != "step" && ext != "stp")
             throw std::runtime_error("Formato esperado: STL, STEP ou STP.");
         wxBusyCursor busy;
-        Model model = FileReader::load_model(into_u8(path));
-        const TriangleMesh mesh = model.mesh();
-        if (mesh.empty())
-            throw std::runtime_error("O modelo não contém geometria.");
-        for (const auto &vertex : mesh.its.vertices)
-            if (!vertex.allFinite() || vertex.cwiseAbs().maxCoeff() > 100000.f)
-                throw std::runtime_error("Coordenadas inválidas ou fora dos limites.");
-        const auto bounds = mesh.bounding_box();
-        const Vec3d dims = bounds.max - bounds.min;
-        if ((dims.array() <= 0.).any())
-            throw std::runtime_error("O modelo não tem dimensão nas três direções.");
-        std::vector<std::array<Vec3d, 3>> preview;
-        const size_t count = mesh.its.indices.size();
+        auto imported=GCode::NonPlanar::import_head_mesh(into_u8(path));
+        const TriangleMesh &mesh=imported.mesh;
+        const auto bounds=mesh.bounding_box();
+        const size_t count=mesh.its.indices.size();
+        std::vector<std::array<Vec3d,3>> preview;
+        m_full_triangles.swap(imported.triangles);
+        if(m_confirm)m_confirm->SetValue(false);
         const size_t stride = std::max<size_t>(1, (count + 2499) / 2500);
         for (size_t i = 0; i < count; i += stride) {
             const auto &ix = mesh.its.indices[i];
@@ -148,8 +176,11 @@ class NonPlanarHeadDialog final : public wxDialog {
         m_preview_triangles.swap(preview);
         m_min = bounds.min;
         m_max = bounds.max;
-        m_path = path;
-        m_info->SetLabel(wxString::Format("Modelo: %.2f x %.2f x %.2f mm (X/Y/Z)", dims.x(), dims.y(), dims.z()));
+        m_path = path;m_is_step=imported.is_step;m_mesh_padding=imported.mesh_padding;
+        // New source geometry is expected to have the nozzle tip at (0,0,0).
+        // This is a reference field, not a transform of the CAD model.
+        if(fresh)for(size_t axis=2;axis<=4;++axis)m_fields[axis]->ChangeValue("0");
+        update_head_info();
         m_preview->Refresh();
     }
 
@@ -161,10 +192,23 @@ class NonPlanarHeadDialog final : public wxDialog {
         picker.SetFilterIndex(2);
         if (picker.ShowModal() != wxID_OK) return;
         try {
-            load_head(picker.GetPath());
+            load_head(picker.GetPath(),true);
         } catch (const std::exception &e) {
             wxMessageBox(t("O modelo não foi importado.\n") + from_u8(e.what()), t("Importação da cabeça"), wxOK | wxICON_ERROR, this);
         }
+    }
+
+    void verify_envelope()
+    {
+        double dia=0,clearance=0;Vec3d nozzle;
+        if(!number(0,dia)||!number(5,clearance)||!tip(nozzle)||clearance<.1||m_full_triangles.empty()){
+            wxMessageBox(t("Importa a geometria e verifica a ponta, o diâmetro e a folga."),t("Envolvente"),wxOK|wxICON_WARNING,this);return;
+        }
+        auto envelope=GCode::NonPlanar::head_from_mesh(m_full_triangles,{nozzle.x(),nozzle.y(),nozzle.z()},dia,clearance,m_mesh_padding);
+        if(!envelope){wxMessageBox(t("A envolvente não foi validada. A ponta tem de estar no ponto mais baixo do modelo e +Z para cima."),t("Envolvente"),wxOK|wxICON_WARNING,this);return;}
+        m_preview_bands=envelope->bands;
+        m_info->SetLabel(m_info->GetLabel()+wxString::Format("\nEnvolvente: %zu bandas; folga adicional %.3f mm",m_preview_bands.size(),clearance));
+        m_preview->Refresh();
     }
 
     void save()
@@ -179,6 +223,18 @@ class NonPlanarHeadDialog final : public wxDialog {
                          t("Valores inválidos"), wxOK | wxICON_WARNING, this);
             return;
         }
+        m_saved_envelope.clear();
+        if(m_confirm && m_confirm->GetValue()){
+            auto envelope=GCode::NonPlanar::head_from_mesh(m_full_triangles,
+              {nozzle.x(),nozzle.y(),nozzle.z()},dia,clearance,m_mesh_padding);
+            if(!envelope){
+                wxMessageBox(t("A geometria não permite confirmar a cabeça completa. Verifica a ponta no ponto mais baixo do bico, as unidades e a orientação."),
+                  t("Geometria insuficiente"),wxOK|wxICON_WARNING,this);
+                return;
+            }
+            m_saved_envelope=GCode::NonPlanar::serialize_head(*envelope);
+            if(m_saved_envelope.empty())return;
+        }
         const char *keys[] = {"diameter", "exposed", "tip_x", "tip_y", "tip_z", "clearance"};
         m_config.set(m_section, "type", std::to_string(m_type->GetSelection()));
         for (size_t i = 0; i < m_fields.size(); ++i)
@@ -188,6 +244,7 @@ class NonPlanarHeadDialog final : public wxDialog {
     }
 
 public:
+    const std::string &verified_envelope() const { return m_saved_envelope; }
     NonPlanarHeadDialog(wxWindow *parent, AppConfig &config, const std::string &printer)
         : wxDialog(parent, wxID_ANY, t("Acabamento não planar — cabeça e bico"),
                    wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
@@ -219,22 +276,28 @@ public:
         auto *import = new wxButton(this, wxID_ANY, t("Importar STEP / STL..."));
         auto *remove = new wxButton(this, wxID_ANY, t("Retirar modelo"));
         buttons->Add(import, 0, wxRIGHT, 6);
-        buttons->Add(remove);
+        buttons->Add(remove,0,wxRIGHT,6);
+        auto *verify = new wxButton(this,wxID_ANY,t("Verificar envolvente"));
+        buttons->Add(verify);
+        verify->Bind(wxEVT_BUTTON,[this](wxCommandEvent &){update_head_info();verify_envelope();});
         root->Add(buttons, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
         m_info = new wxStaticText(this, wxID_ANY, t("Sem modelo da cabeça."));
         root->Add(m_info, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
-        m_preview = new wxPanel(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(560, 190)), wxBORDER_SIMPLE);
-        m_preview->SetMinSize(FromDIP(wxSize(520, 160)));
+        m_preview = new wxPanel(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(680, 190)), wxBORDER_SIMPLE);
+        m_preview->SetMinSize(FromDIP(wxSize(620, 160)));
         m_preview->SetBackgroundStyle(wxBG_STYLE_PAINT);
         m_preview->Bind(wxEVT_PAINT, [this](wxPaintEvent &) { paint(); });
         m_preview->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) { m_preview->Refresh(); event.Skip(); });
         for (auto *field : m_fields)
-            field->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { m_preview->Refresh(); });
+            field->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { m_preview->Refresh(); update_head_info(); if(m_confirm)m_confirm->SetValue(false); });
+        m_confirm = new wxCheckBox(this,wxID_ANY,t("Confirmei a cabeça completa, incluindo o bico, ventiladores, posição da ponta e montagem real."));
+        root->Add(m_confirm,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,10);
         root->Add(m_preview, 1, wxEXPAND | wxLEFT | wxRIGHT, 10);
         auto *note = new wxStaticText(this, wxID_ANY,
-            t("Cruz laranja: ponta do bico no referencial do ficheiro. STL em mm; Z para cima.\n"
-              "Importa a cabeça com a orientação real (incluindo ventiladores e cobertura).\n"
-              "Esta versão guarda a configuração; não valida colisões nem gera trajetórias não planares."));
+            t("Cruz laranja: ponta do bico no referencial original. STEP/STL em mm; Z para cima.\n"
+              "Importa a cabeça com a ponta em (0,0,0) e a orientação X/Y/Z real.\n"
+              "Depois de guardar, ativa Z contouring em Definições de impressão > Camadas e perímetros. "
+              "Trajetórias não confirmadas permanecem planas. O modo é experimental; revê a pré-visualização."));
         root->Add(note, 0, wxEXPAND | wxALL, 10);
         auto *save_button = new wxButton(this, wxID_OK, t("Guardar"));
         auto *cancel = new wxButton(this, wxID_CANCEL, t("Cancelar"));
@@ -248,6 +311,9 @@ public:
         remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
             m_path.clear();
             m_preview_triangles.clear();
+            m_full_triangles.clear();
+            m_preview_bands.clear();
+            if(m_confirm)m_confirm->SetValue(false);
             m_info->SetLabel(t("Sem modelo da cabeça."));
             m_preview->Refresh();
         });

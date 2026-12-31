@@ -345,3 +345,108 @@ TEST_CASE("M201 for acceleation reset", "[GCode]") {
     INFO("M204 is not generated for repetier firmware");
     CHECK(!has_m204);
 }
+
+#include "libslic3r/GCode/NonPlanarInventory.hpp"
+TEST_CASE("Native nonplanar top uses actual source mesh and preserves unsupported output", "[GCode][NonPlanar]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    // Closed shallow ramp, deliberately less than one slicing layer of relief.
+    std::vector<Vec3f> vertices = {{0,0,0},{20,0,0},{20,20,0},{0,20,0},
+                                 {0,0,4.10f},{20,0,4.16f},{20,20,4.16f},{0,20,4.10f}};
+    std::vector<Vec3i> faces = {{0,2,1},{0,3,2},{4,5,6},{4,6,7},
+        {0,1,5},{0,5,4},{1,2,6},{1,6,5},{2,3,7},{2,7,6},{3,0,4},{3,4,7}};
+    TriangleMesh ramp(vertices,faces);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height","0.2"},{"first_layer_height","0.2"},
+        {"perimeters","2"},{"fill_density","100%"},{"top_solid_layers","3"},
+        {"bottom_solid_layers","3"},{"skirts","0"},{"brim_width","0"},
+        {"arc_fitting","disabled"},{"scarf_seam_placement","nowhere"},
+        {"ironing","0"},{"support_material","0"},{"raft_layers","0"},
+        {"complete_objects","0"},{"z_offset","0"},{"before_layer_gcode",""},
+        {"layer_gcode",""},{"start_gcode",""},{"end_gcode",""},{"binary_gcode","0"},
+        {"nonplanar_top_enabled","1"}});
+    // Deliberately small test envelope. Not a real printhead specification.
+    const HeadEnvelope test_head{.4,.15,{{{-.18,-.18,0},{.18,.18,.05}},
+        {{-.15,-.15,.10},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};
+    REQUIRE(valid_head(test_head));
+    config.set_key_value("nonplanar_head_envelope",new ConfigOptionString(serialize_head(test_head)));
+    const std::string enabled=Test::slice({ramp},config);
+    REQUIRE(enabled.find("; NONPLANAR_TOP ready")!=std::string::npos);
+    // End-to-end test: inspect actual G-code, not synthetic planner output.
+    REQUIRE(enabled.find("; NONPLANAR_TOP path\n")!=std::string::npos);
+    bool xyz_extrusion=false;
+    GCodeReader reader;
+    reader.parse_buffer(enabled,[&](GCodeReader &self,const GCodeReader::GCodeLine &line){
+        if(line.extruding(self)&&line.dist_XY(self)>0&&std::abs(line.dist_Z(self))>0.0001)xyz_extrusion=true;
+    });
+    REQUIRE(xyz_extrusion);
+    config.set_key_value("nonplanar_head_envelope",new ConfigOptionString(""));
+    const auto fallback=Test::slice({ramp},config);
+    REQUIRE(fallback.find("; NONPLANAR_TOP planar fallback")!=std::string::npos);
+    REQUIRE(fallback.find("; NONPLANAR_TOP path\n")==std::string::npos);
+    config.set_key_value("nonplanar_top_enabled",new ConfigOptionBool(false));
+    const auto disabled=Test::slice({ramp},config);
+    REQUIRE(disabled.find("; NONPLANAR_TOP")==std::string::npos);
+    auto commands=[](const std::string &gcode){
+        std::string out,line;
+        std::istringstream input(gcode);
+        while(std::getline(input,line)){
+            auto end=line.find(';');
+            line=line.substr(0,end);
+            if(line.find_first_not_of(" \t\r")!=std::string::npos)out+=line+'\n';
+        }
+        return out;
+    };
+    REQUIRE(commands(fallback)==commands(disabled));
+}
+
+TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-code", "[GCode][NonPlanar][ZFuzzy]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    DynamicPrintConfig c=DynamicPrintConfig::full_print_config();
+    c.set_deserialize_strict({{"layer_height","0.2"},{"first_layer_height","0.2"},{"perimeters","2"},
+        {"fill_density","100%"},{"top_solid_layers","3"},{"bottom_solid_layers","3"},
+        {"skirts","0"},{"brim_width","0"},{"arc_fitting","disabled"},{"scarf_seam_placement","nowhere"},
+        {"ironing","0"},{"support_material","0"},{"raft_layers","0"},{"complete_objects","0"},{"wipe_tower","0"},
+        {"z_offset","0"},{"before_layer_gcode",""},{"layer_gcode",""},{"start_gcode",""},{"end_gcode",""},
+        {"binary_gcode","0"},{"nonplanar_top_enabled","0"},
+        {"nonplanar_z_fuzzy_enabled","1"},{"nonplanar_z_fuzzy_inherit","1"},
+        {"fuzzy_skin_point_dist","0.8"},{"fuzzy_skin_thickness","0.06"}});
+    const HeadEnvelope test_head{.4,.15,{{{-.18,-.18,0},{.18,.18,.05}},{{-.15,-.15,.10},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};
+    c.set_key_value("nonplanar_head_envelope",new ConfigOptionString(serialize_head(test_head)));
+    const auto gcode=Test::slice({TestMesh::cube_20x20x20},c);
+    REQUIRE(gcode.find("; NONPLANAR_TOP ready")!=std::string::npos);
+    REQUIRE(gcode.find("; NONPLANAR_TOP path\n")!=std::string::npos);
+    bool xyz_extrusion=false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode,[&](GCodeReader &self,const GCodeReader::GCodeLine &line){
+        if(line.extruding(self)&&line.dist_XY(self)>0&&std::abs(line.dist_Z(self))>0.0001)xyz_extrusion=true;
+    });
+    REQUIRE(xyz_extrusion);
+    c.set_key_value("nonplanar_z_fuzzy_enabled",new ConfigOptionBool(false));
+    REQUIRE(Test::slice({TestMesh::cube_20x20x20},c).find("; NONPLANAR_TOP path\n")==std::string::npos);
+}
+
+
+#include "libslic3r/GCode/NonPlanarHeadImport.hpp"
+TEST_CASE("Head STEP/STL import preserves nozzle origin, direction and assembly extents", "[GCode][NonPlanar][HeadImport]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    for(const std::string ext:{"step","stl"}){
+        const auto path=(boost::filesystem::path(TEST_DATA_DIR)/("nonplanar_head_origin."+ext)).string();
+        const auto head=import_head_mesh(path); // exact path used by GUI
+        const auto b=head.mesh.bounding_box();
+        REQUIRE(b.min.x()==Catch::Approx(-1.).margin(.005));
+        REQUIRE(b.max.x()==Catch::Approx(7.).margin(.005));
+        REQUIRE(b.min.y()==Catch::Approx(-5.).margin(.005));
+        REQUIRE(b.max.y()==Catch::Approx(1.).margin(.005));
+        REQUIRE(b.min.z()==Catch::Approx(0.).margin(.00001));
+        REQUIRE(b.max.z()==Catch::Approx(6.).margin(.005));
+        REQUIRE(head.is_step==(ext=="step"));
+        auto p=head_from_mesh(head.triangles,{0,0,0},.4,.15,head.mesh_padding);
+        REQUIRE(p.has_value());
+        REQUIRE(p->mesh_padding==Catch::Approx(ext=="step"?.02:0.));
+        REQUIRE(deserialize_head(serialize_head(*p)).has_value());
+        REQUIRE_FALSE(head_from_mesh(head.triangles,{0,0,.1},.4,.15,head.mesh_padding).has_value());
+    }
+}
