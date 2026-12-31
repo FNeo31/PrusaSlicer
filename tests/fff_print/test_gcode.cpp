@@ -399,3 +399,30 @@ TEST_CASE("Native nonplanar top uses actual source mesh and preserves unsupporte
     };
     REQUIRE(commands(fallback)==commands(disabled));
 }
+
+TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-code", "[GCode][NonPlanar][ZFuzzy]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    DynamicPrintConfig c=DynamicPrintConfig::full_print_config();
+    c.set_deserialize_strict({{"layer_height","0.2"},{"first_layer_height","0.2"},{"perimeters","2"},
+        {"fill_density","100%"},{"top_solid_layers","3"},{"bottom_solid_layers","3"},
+        {"skirts","0"},{"brim_width","0"},{"arc_fitting","disabled"},{"scarf_seam_placement","nowhere"},
+        {"ironing","0"},{"support_material","0"},{"raft_layers","0"},{"complete_objects","0"},{"wipe_tower","0"},
+        {"z_offset","0"},{"before_layer_gcode",""},{"layer_gcode",""},{"start_gcode",""},{"end_gcode",""},
+        {"binary_gcode","0"},{"nonplanar_top_enabled","0"},
+        {"nonplanar_z_fuzzy_enabled","1"},{"nonplanar_z_fuzzy_inherit","1"},
+        {"fuzzy_skin_point_dist","0.8"},{"fuzzy_skin_thickness","0.06"}});
+    const HeadEnvelope test_head{.4,.15,{{{-.18,-.18,0},{.18,.18,.05}},{{-.15,-.15,.10},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};
+    c.set_key_value("nonplanar_head_envelope",new ConfigOptionString(serialize_head(test_head)));
+    const auto gcode=Test::slice({TestMesh::cube_20x20x20},c);
+    REQUIRE(gcode.find("; NONPLANAR_TOP ready")!=std::string::npos);
+    REQUIRE(gcode.find("; NONPLANAR_TOP path\n")!=std::string::npos);
+    bool xyz_extrusion=false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode,[&](GCodeReader &self,const GCodeReader::GCodeLine &line){
+        if(line.extruding(self)&&line.dist_XY(self)>0&&std::abs(line.dist_Z(self))>0.0001)xyz_extrusion=true;
+    });
+    REQUIRE(xyz_extrusion);
+    c.set_key_value("nonplanar_z_fuzzy_enabled",new ConfigOptionBool(false));
+    REQUIRE(Test::slice({TestMesh::cube_20x20x20},c).find("; NONPLANAR_TOP path\n")==std::string::npos);
+}

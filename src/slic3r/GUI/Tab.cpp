@@ -1480,6 +1480,12 @@ void TabPrint::build()
         optgroup->append_single_option_line("nonplanar_max_slope");
         optgroup->append_single_option_line("nonplanar_max_drop");
 
+        optgroup = page->new_optgroup(L("Fuzzy skin Z (exposed tops)"));
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_enabled");
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_inherit");
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_height");
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_spacing");
+
         optgroup = page->new_optgroup(L("Advanced"));
         optgroup->append_single_option_line("seam_position", category_path + "seam-position");
         optgroup->append_single_option_line("seam_gap_distance", category_path + "seam-gap-distance");

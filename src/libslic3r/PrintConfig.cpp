@@ -2943,6 +2943,32 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("nonplanar_z_fuzzy_enabled", coBool);
+    def->label = L("Fuzzy skin Z (exposed tops)");
+    def->category = L("Layers and Perimeters");
+    def->tooltip = L("Optional downward texture on near-horizontal exterior top skin. Shared collision and thickness limits apply; uncertain paths remain flat. Side-wall fuzzy skin is unaffected.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("nonplanar_z_fuzzy_inherit", coBool);
+    def->label = L("Use side-wall fuzzy settings");
+    def->tooltip = L("Read existing Fuzzy Skin point distance and thickness; do not change side-wall settings. Turn off to define independent values for tops.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("nonplanar_z_fuzzy_height", coFloat);
+    def->label = L("Fuzzy Z depth");
+    def->tooltip = L("Requested downward texture depth. Effective depth is capped by the layer height, minimum thickness, maximum Z reduction and safe slope.");
+    def->sidetext = L("mm"); def->min = .005; def->max = .3;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(.06));
+
+    def = this->add("nonplanar_z_fuzzy_spacing", coFloat);
+    def->label = L("Fuzzy Z spacing");
+    def->sidetext = L("mm"); def->min = .15; def->max = 10;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionFloat(.8));
+
     def = this->add("nonplanar_min_height", coFloat);
     def->label = L("Minimum contoured thickness");
     def->sidetext = L("mm");

@@ -2,6 +2,7 @@
 #define slic3r_GCode_NonPlanarNative_hpp_
 
 #include "NonPlanarInventory.hpp"
+#include "NonPlanarZFuzzy.hpp"
 #include "../AABBTreeIndirect.hpp"
 #include "../Print.hpp"
 #include "../Layer.hpp"
@@ -31,6 +32,8 @@ class NativeState {
     AABBTreeIndirect::Tree<3,float> tree;
     double ray_start=0, nominal_z=0,previous_z=0,z_offset=0;
     double min_height=0,max_slope=0,max_drop=0;
+    bool zaa=true, fuzzy=false;
+    double fuzzy_requested=0, fuzzy_spacing=0;
     Beads previous,current;
     bool valid_layer=false,active_layer=false,have_previous=false;
     const bool enabled=true;
@@ -41,10 +44,10 @@ class NativeState {
         return p.linear() && p.height_fraction==1.f && p.e_fraction==1.f;
     }
     NativeState(const PrintObject *obj,HeadEnvelope envelope,TriangleMesh m,double offset,
-                double min_h,double slope,double drop):
+                double min_h,double slope,double drop,bool zaa_on,bool fuzzy_on,double fuzzy_h,double fuzzy_d):
         object(obj),head(std::move(envelope)),mesh(std::move(m)),
         tree(AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(mesh.its.vertices,mesh.its.indices,1e-5f)),
-        ray_start(mesh.bounding_box().max.z()+1.),z_offset(offset),min_height(min_h),max_slope(slope),max_drop(drop) {}
+        ray_start(mesh.bounding_box().max.z()+1.),z_offset(offset),min_height(min_h),max_slope(slope),max_drop(drop),zaa(zaa_on),fuzzy(fuzzy_on),fuzzy_requested(fuzzy_h),fuzzy_spacing(fuzzy_d) {}
 
 public:
     // Only configurations whose current-layer deposited inventory this writer
@@ -97,9 +100,14 @@ public:
         const auto bbox=src.bounding_box();
         if(std::abs(bbox.min.z())>.001 || std::abs(bbox.max.z()-unscaled<double>(obj->height()))>.01)
             return fail("source mesh is not aligned with sliced Z frame");
+        const double fuzzy_h=c.nonplanar_z_fuzzy_inherit.value?region.fuzzy_skin_thickness.value:c.nonplanar_z_fuzzy_height.value;
+        const double fuzzy_d=c.nonplanar_z_fuzzy_inherit.value?region.fuzzy_skin_point_dist.value:c.nonplanar_z_fuzzy_spacing.value;
+        if(c.nonplanar_z_fuzzy_enabled.value&&(!std::isfinite(fuzzy_h)||fuzzy_h<=0||!std::isfinite(fuzzy_d)||fuzzy_d<.15||fuzzy_d>10))
+            return fail("invalid fuzzy Z depth or spacing");
         reason="verified profile; only straight, exposed, supported top paths";
         return std::unique_ptr<NativeState>(new NativeState(obj,std::move(*envelope),std::move(src),c.z_offset.value,
-          c.nonplanar_min_height.value,std::tan(c.nonplanar_max_slope.value*3.14159265358979323846/180.),c.nonplanar_max_drop.value));
+          c.nonplanar_min_height.value,std::tan(c.nonplanar_max_slope.value*3.14159265358979323846/180.),c.nonplanar_max_drop.value,
+          c.nonplanar_top_enabled.value,c.nonplanar_z_fuzzy_enabled.value,fuzzy_h,fuzzy_d));
     }
 
     void next_layer(double z){
@@ -167,12 +175,34 @@ public:
             }
             auto z=roof(p);
             if(!z || *z < nominal_z-max_drop-1e-6)return {};
-            // Check the adjacent footprint too for a discontinuity.
-            for(double d:{-.20*width,.20*width}){
-                const auto side=roof({p.x+d*nx,p.y+d*ny});
-                if(!side||std::abs(*side-*z)>max_slope*std::abs(d)+.001)return {};
+            if(!fuzzy){
+                // Preserve the original ZAA behavior when texture is not selected.
+                for(double d:{-.20*width,.20*width}){
+                    const auto side=roof({p.x+d*nx,p.y+d*ny});
+                    if(!side||std::abs(*side-*z)>max_slope*std::abs(d)+.001)return {};
+                }
+                return VerticalSample{*z,previous_z};
             }
-            return VerticalSample{*z,previous_z};
+            // Check the adjacent footprint too for a discontinuity and certify
+            // the source roof as near-horizontal before any texture is used.
+            const double flat_slope=std::tan(8.*3.14159265358979323846/180.);
+            bool near_horizontal=true;
+            for(const XY delta:{XY{-.20*width*nx,-.20*width*ny},XY{.20*width*nx,.20*width*ny},
+                                XY{-.20*width*ux,-.20*width*uy},XY{.20*width*ux,.20*width*uy}}){
+                const auto side=roof({p.x+delta.x,p.y+delta.y});
+                if(!side||std::abs(*side-*z)>max_slope*.20*width+.001)return {};
+                near_horizontal=near_horizontal && std::abs(*side-*z)<=flat_slope*.20*width+.001;
+            }
+            if(!fuzzy || !near_horizontal){if(!zaa)return {};return VerticalSample{*z,previous_z};}
+            // TopSolidInfill may occur below another surface; the original
+            // highest upward mesh hit must be within this layer's envelope.
+            if(*z>nominal_z+h*.5+.001)return {};
+            double base=zaa?std::min(*z,nominal_z):nominal_z;
+            const double amp=fuzzy_effective_amplitude(fuzzy_requested,fuzzy_spacing,h,min_height,max_drop,max_slope*.5);
+            const auto depth=fuzzy_depth(p,amp,fuzzy_spacing);
+            if(!depth)return {};
+            const double room=std::max(0.,std::min(base-previous_z-min_height,base-nominal_z+max_drop));
+            return VerticalSample{base-std::min(*depth,room),previous_z};
         };
         Beads tentative;
         auto swept=[&](XYZ a,XYZ b){

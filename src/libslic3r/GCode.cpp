@@ -1054,7 +1054,7 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
     m_enable_cooling_markers = true;
     this->apply_print_config(print.config());
     m_nonplanar_top.reset();
-    if (print.config().nonplanar_top_enabled.value) {
+    if (print.config().nonplanar_top_enabled.value || print.config().nonplanar_z_fuzzy_enabled.value) {
         std::string reason;
         m_nonplanar_top=GCode::NonPlanar::NativeState::create(print,reason);
         // Keep default-off export identical. This opt-in diagnostic distinguishes
