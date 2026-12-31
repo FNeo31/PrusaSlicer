@@ -163,6 +163,41 @@ inline Box bead_box(const Bead &b)
             {std::max(b.a.x,b.b.x)+r,std::max(b.a.y,b.b.y)+r,std::max(b.a.z,b.b.z)}};
 }
 
+// The broad-phase boxes are conservative but strongly inflate diagonal beads:
+// a 0.5 mm diagonal centerline segment adds up to 0.25 mm to its cross-track
+// AABB projection. Certify separation with the exact support interval of the
+// bead capsule (centerline + radius) and the swept rectangular head band. Any
+// one disjoint interval proves XY separation; overlapping intervals are NOT
+// treated as proof of a collision-free move. No vertical or contact exemption
+// is changed. The 0.002 mm radial allowance covers both native XY rounding
+// displacements at typical 0.001 mm G-code precision, not physical tolerances.
+inline constexpr double collision_xy_rounding_padding = .002;
+inline bool capsule_separated_xy(const Bead &bead,XYZ a,XYZ b,Box tool,double margin)
+{
+    const auto separated=[&](double dx,double dy) {
+        const double n=std::hypot(dx,dy);
+        if(!std::isfinite(n)||n<=1e-10)return false;
+        const double x=dx/n,y=dy/n;
+        const auto dot=[&](XYZ p){ return p.x*x+p.y*y; };
+        const double bead_radius=bead.width*.5+collision_xy_rounding_padding;
+        const double bead_lo=std::min(dot(bead.a),dot(bead.b))-bead_radius;
+        const double bead_hi=std::max(dot(bead.a),dot(bead.b))+bead_radius;
+        const double tool_lo=std::min(tool.lo.x*x,tool.hi.x*x)+std::min(tool.lo.y*y,tool.hi.y*y);
+        const double tool_hi=std::max(tool.lo.x*x,tool.hi.x*x)+std::max(tool.lo.y*y,tool.hi.y*y);
+        const double margin_support=margin*(std::abs(x)+std::abs(y));
+        const double sweep_lo=std::min(dot(a),dot(b))+tool_lo-margin_support;
+        const double sweep_hi=std::max(dot(a),dot(b))+tool_hi+margin_support;
+        constexpr double epsilon=1e-9; // never clear an uncertain/tangent interval
+        return sweep_lo>bead_hi+epsilon || bead_lo>sweep_hi+epsilon;
+    };
+    const double ax=bead.b.x-bead.a.x,ay=bead.b.y-bead.a.y;
+    const double sx=b.x-a.x,sy=b.y-a.y;
+    // Any axis can prove separation. These four match the capsule and swept
+    // rectangle edge directions; retained overlaps continue to block.
+    return separated(ax,ay)||separated(-ay,ax)||separated(sx,sy)||separated(-sy,sx)
+        ||separated(1.,0.)||separated(0.,1.);
+}
+
 // XY spatial grid. Each recorded path is subdivided to keep conservative
 // swept occupancy boxes tight. Two layers are sufficient because all accepted
 // nozzle positions remain above the verified planar bottom of the current
@@ -220,16 +255,18 @@ public:
     bool clear(XYZ a,XYZ b,Box tool,double margin) const
     {
         if(!known||!finite(a)||!finite(b)||!valid(tool)||!std::isfinite(margin)||margin<0)return false;
-        const Box swept{{std::min(a.x,b.x)+tool.lo.x-margin,std::min(a.y,b.y)+tool.lo.y-margin,std::min(a.z,b.z)+tool.lo.z-margin},
-                        {std::max(a.x,b.x)+tool.hi.x+margin,std::max(a.y,b.y)+tool.hi.y+margin,std::max(a.z,b.z)+tool.hi.z+margin}};
+        const double xy_margin=margin+collision_xy_rounding_padding;
+        const Box swept{{std::min(a.x,b.x)+tool.lo.x-xy_margin,std::min(a.y,b.y)+tool.lo.y-xy_margin,std::min(a.z,b.z)+tool.lo.z-margin},
+                        {std::max(a.x,b.x)+tool.hi.x+xy_margin,std::max(a.y,b.y)+tool.hi.y+xy_margin,std::max(a.z,b.z)+tool.hi.z+margin}};
         for(int x=idx(swept.lo.x);x<=idx(swept.hi.x);++x) for(int y=idx(swept.lo.y);y<=idx(swept.hi.y);++y){
             const auto it=cells.find(key(x,y));if(it==cells.end())continue;
             for(auto i:it->second){
                 const Box o=bead_box(values[i]);
                 if(o.hi.z <= swept.lo.z + .00001 || o.lo.z > swept.hi.z)continue;
-                const Box expanded{{o.lo.x-tool.hi.x-margin,o.lo.y-tool.hi.y-margin,o.lo.z-tool.hi.z-margin},
-                  {o.hi.x-tool.lo.x+margin,o.hi.y-tool.lo.y+margin,o.hi.z-tool.lo.z+margin-.00001}};
-                if(valid(expanded) && intersects_segment(a,b,expanded))return false;
+                const Box expanded{{o.lo.x-tool.hi.x-xy_margin,o.lo.y-tool.hi.y-xy_margin,o.lo.z-tool.hi.z-margin},
+                  {o.hi.x-tool.lo.x+xy_margin,o.hi.y-tool.lo.y+xy_margin,o.hi.z-tool.lo.z+margin-.00001}};
+                if(valid(expanded) && intersects_segment(a,b,expanded) &&
+                   !capsule_separated_xy(values[i],a,b,tool,margin))return false;
             }
         }
         return true;

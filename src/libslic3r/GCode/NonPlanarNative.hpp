@@ -3,6 +3,7 @@
 
 #include "NonPlanarInventory.hpp"
 #include "NonPlanarZFuzzy.hpp"
+#include "NonPlanarEndpoint.hpp"
 #include <map>
 #include "../AABBTreeIndirect.hpp"
 #include "../Print.hpp"
@@ -235,9 +236,15 @@ public:
         }
         Geometry::ArcWelder::Path out;
         out.reserve(p.points.size());
-        for(const auto &q:p.points){
+        for(std::size_t i=0;i<p.points.size();++i){
+            const auto &q=p.points[i];
             Geometry::ArcWelder::Segment s;
-            s.point=Slic3r::Point::new_scale(q.xyz.x,q.xyz.y);
+            if(i==0 || i+1==p.points.size()) {
+                const auto &endpoint=i==0?path.front().point:path.back().point;
+                const auto exact=exact_plan_endpoint(q,endpoint,nominal_z);
+                if(!exact)return fail("endpoint_rounding");
+                s.point=*exact;
+            } else s.point=Slic3r::Point::new_scale(q.xyz.x,q.xyz.y);
             s.height_fraction=static_cast<float>(q.height_fraction);
             s.e_fraction=static_cast<float>(q.e_fraction);
             if(!out.empty() && out.back().point==s.point)return fail("rounded_duplicate");
