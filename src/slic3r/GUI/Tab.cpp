@@ -1474,6 +1474,12 @@ void TabPrint::build()
         optgroup->append_single_option_line("thick_bridges", category_path + "thick_bridges");
         optgroup->append_single_option_line("overhangs", category_path + "detect-bridging-perimeters");
 
+        optgroup = page->new_optgroup(L("Z contouring (experimental)"));
+        optgroup->append_single_option_line("nonplanar_top_enabled");
+        optgroup->append_single_option_line("nonplanar_min_height");
+        optgroup->append_single_option_line("nonplanar_max_slope");
+        optgroup->append_single_option_line("nonplanar_max_drop");
+
         optgroup = page->new_optgroup(L("Advanced"));
         optgroup->append_single_option_line("seam_position", category_path + "seam-position");
         optgroup->append_single_option_line("seam_gap_distance", category_path + "seam-gap-distance");

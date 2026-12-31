@@ -26,6 +26,7 @@
 #include "libslic3r/GCode/ExtrusionProcessor.hpp"
 #include "I18N.hpp"
 #include "GCode.hpp"
+#include "GCode/NonPlanarNative.hpp"
 #include "Exception.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Geometry/ConvexHull.hpp"
@@ -605,6 +606,8 @@ GCodeGenerator::GCodeGenerator(const Print* print) :
     m_print(print)
     {}
 
+GCodeGenerator::~GCodeGenerator() = default;
+
 void GCodeGenerator::do_export(Print* print, const char* path, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
     CNumericLocalesSetter locales_setter;
@@ -1050,6 +1053,15 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
 
     m_enable_cooling_markers = true;
     this->apply_print_config(print.config());
+    m_nonplanar_top.reset();
+    if (print.config().nonplanar_top_enabled.value) {
+        std::string reason;
+        m_nonplanar_top=GCode::NonPlanar::NativeState::create(print,reason);
+        // Keep default-off export identical. This opt-in diagnostic distinguishes
+        // unsupported settings from an actual accepted non-planar extrusion.
+        file.write_format("; NONPLANAR_TOP %s: %s\n",m_nonplanar_top ? "ready" : "planar fallback",reason.c_str());
+    }
+
 
     m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -1428,6 +1440,8 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
             file.write(m_wipe_tower->finalize(*this));
     }
 
+    if(m_nonplanar_top)file.write_format("; NONPLANAR_TOP accepted paths: %zu; planar top paths: %zu\n",
+        m_nonplanar_top->count(),m_nonplanar_top->fallbacks());
     // Write end commands to file.
     file.write(this->retract_and_wipe());
     file.write(m_writer.set_fan(0));
@@ -2661,6 +2675,7 @@ LayerResult GCodeGenerator::process_layer(
     m_last_layer_z = static_cast<float>(print_z);
     m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);
     m_last_height = height;
+    if(m_nonplanar_top) m_nonplanar_top->next_layer(print_z);
 
     // Set new layer - this will change Z and force a retraction if retract_layer_change is enabled.
     if (!first_layer && ! print.config().before_layer_gcode.value.empty()) {
@@ -3383,12 +3398,18 @@ double cap_speed(
 
 std::string GCodeGenerator::_extrude(
     const ExtrusionAttributes       &path_attr,
-    const Geometry::ArcWelder::Path &path,
+    const Geometry::ArcWelder::Path &original_path,
     const std::string_view           description,
     double                           speed,
     const EmitModifiers             &emit_modifiers)
 {
+    std::optional<Geometry::ArcWelder::Path> nonplanar_path;
+    const bool native_region=m_nonplanar_top &&
+        m_nonplanar_top->belongs(m_layer,m_current_instance.print_object);
+    if(native_region) nonplanar_path=m_nonplanar_top->contour(path_attr,original_path);
+    const auto &path=nonplanar_path?*nonplanar_path:original_path;
     std::string gcode;
+    if(nonplanar_path)gcode+="; NONPLANAR_TOP path\n";
     const std::string_view description_bridge = path_attr.role.is_bridge() ? " (bridge)"sv : ""sv;
 
     const bool has_active_instance{m_label_objects.has_active_instance()};
@@ -3452,6 +3473,14 @@ std::string GCodeGenerator::_extrude(
             acceleration = m_config.default_acceleration.value;
         }
         gcode += m_writer.set_print_acceleration((unsigned int)floor(acceleration + 0.5));
+    }
+
+    if(nonplanar_path) {
+        // The slow initial mode additionally respects the configured machine
+        // Z limit, with acceleration conservative even if firmware limits
+        // are used only by the estimator.
+        const double az=m_config.machine_max_acceleration_z.values.front();
+        gcode+=m_writer.set_print_acceleration(static_cast<unsigned int>(std::max(1.,std::floor(std::min(100.,az)))));
     }
 
     // calculate extrusion length per distance unit
@@ -3523,6 +3552,12 @@ std::string GCodeGenerator::_extrude(
 
     // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
     speed = cap_speed(speed, m_config, m_writer.extruder()->id(), path_attr);
+    if(nonplanar_path){
+        const double zspeed=m_config.machine_max_feedrate_z.values.front();
+        const double slope=std::tan(m_config.nonplanar_max_slope.value*3.14159265358979323846/180.);
+        speed=std::min({speed,10.,1./slope,zspeed/slope});
+    }
+
 
     double F = speed * 60;  // convert mm/sec to mm/min
 
@@ -3668,6 +3703,11 @@ std::string GCodeGenerator::_extrude(
     }
 
     this->last_position = path.back().point;
+    if(m_nonplanar_top&&m_nonplanar_top->is_active()){
+        if(native_region)m_nonplanar_top->record(path_attr,path,bool(nonplanar_path));
+        else if(!path_attr.role.is_skirt())m_nonplanar_top->invalidate();
+        else if(m_layer_index>0)m_nonplanar_top->invalidate();
+    }
     return gcode;
 }
 

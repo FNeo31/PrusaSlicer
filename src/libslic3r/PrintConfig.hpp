@@ -849,6 +849,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     GCodeConfig,
 
     ((ConfigOptionEnum<ArcFittingType>, arc_fitting))
+    ((ConfigOptionBool,                nonplanar_top_enabled))
+    ((ConfigOptionFloat,               nonplanar_min_height))
+    ((ConfigOptionFloat,               nonplanar_max_slope))
+    ((ConfigOptionFloat,               nonplanar_max_drop))
+    ((ConfigOptionString,              nonplanar_head_envelope))
     ((ConfigOptionBool,                autoemit_temperature_commands))
     ((ConfigOptionInt,                 bed_temperature_extruder))
     ((ConfigOptionString,              before_layer_gcode))
