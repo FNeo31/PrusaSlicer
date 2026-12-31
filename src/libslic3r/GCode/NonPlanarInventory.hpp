@@ -209,9 +209,11 @@ class Beads {
     static ID key(int x,int y) {return (ID(std::uint32_t(x))<<32) | std::uint32_t(y);}
     std::unordered_map<ID,std::vector<std::size_t>> cells;
     std::vector<Bead> values;
+    double highest_top=-std::numeric_limits<double>::infinity();
 public:
     bool known=true;
-    void reset(){cells.clear(); values.clear(); known=true;}
+    void reset(){cells.clear(); values.clear(); highest_top=-std::numeric_limits<double>::infinity(); known=true;}
+    bool tops_at_or_below(double z)const{return known&&std::isfinite(z)&&highest_top<=z+1e-8;}
     void invalidate(){known=false;}
     bool add(Bead b)
     {
@@ -225,6 +227,7 @@ public:
         if(len<=1e-8)return true;
         const std::size_t n=std::max<std::size_t>(1,std::size_t(std::ceil(len/.5)));
         if(values.size()+n>1000000){known=false;return false;}
+        highest_top=std::max({highest_top,b.a.z,b.b.z});
         auto interp=[&](double t){return XYZ{b.a.x+(b.b.x-b.a.x)*t,b.a.y+(b.b.y-b.a.y)*t,b.a.z+(b.b.z-b.a.z)*t};};
         for(std::size_t i=0;i<n;++i){
             Bead part{interp(double(i)/n),interp(double(i+1)/n),b.width,b.floor_z};

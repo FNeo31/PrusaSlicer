@@ -4,6 +4,7 @@
 #include "NonPlanarInventory.hpp"
 #include "NonPlanarZFuzzy.hpp"
 #include "NonPlanarEndpoint.hpp"
+#include "NonPlanarClamp.hpp"
 #include <map>
 #include "../AABBTreeIndirect.hpp"
 #include "../Print.hpp"
@@ -39,7 +40,7 @@ class NativeState {
     Beads previous,current;
     bool valid_layer=false,active_layer=false,have_previous=false;
     const bool enabled=true;
-    std::size_t accepted=0, fallback_paths=0;
+    std::size_t accepted=0, fallback_paths=0, clamped_paths=0;
     std::size_t seen=0, invalidations=0, outside_top=0;
     std::map<std::string,std::size_t> rejections;
 
@@ -133,7 +134,7 @@ public:
     std::size_t count()const{return accepted;}
     std::size_t fallbacks()const{return fallback_paths;}
     std::string diagnostics()const{
-        std::string out="seen="+std::to_string(seen)+" invalidations="+std::to_string(invalidations)+" outside_top="+std::to_string(outside_top);
+        std::string out="seen="+std::to_string(seen)+" invalidations="+std::to_string(invalidations)+" outside_top="+std::to_string(outside_top)+" clamped="+std::to_string(clamped_paths);
         for(const auto &[reason,n]:rejections)out+=" "+reason+"="+std::to_string(n);
         return out;
     }
@@ -228,11 +229,38 @@ public:
             return Clearance::clear;
         };
         const Options opt{nominal_z,h,width,min_height,max_slope,.1,.7,20000,.7};
-        Plan p=plan_top_path(pts,opt,surface,swept);
+        // Geometry is immutable during collision correction: generate the
+        // desired plan once, then certify it against the real material state.
+        Plan p=plan_top_path(pts,opt,surface,[](XYZ,XYZ){return Clearance::clear;});
         if(p.status!=Status::changed){
             if(!why.empty())return fail(why.c_str());
             switch(p.status){case Status::unchanged:return fail("unchanged");case Status::unsafe:return fail("slope_or_gap");
                 case Status::invalid:return fail("invalid_geometry");case Status::ambiguous:return fail("ambiguous_surface");default:return fail("unknown");}
+        }
+        const auto certify=[&](const Plan &candidate){
+            tentative.reset();why.clear();
+            for(std::size_t i=1;i<candidate.points.size();++i)
+                if(swept(candidate.points[i-1].xyz,candidate.points[i].xyz)!=Clearance::clear)return false;
+            return true;
+        };
+        bool used_clamp=false;
+        if(!certify(p)){
+            // Only confirmed current-layer obstacles are candidates for a
+            // raise-only correction. Uncertain material and same-strand/body
+            // collisions retain the original atomic planar fallback.
+            if(why!="head_current_layer"||!current.tops_at_or_below(nominal_z))return fail(why.empty()?"head_unknown":why.c_str());
+            auto current_only=[&](XYZ a,XYZ b){
+                if(!current.known)return Clearance::unknown;
+                return clear_head(current,a,b,head,nominal_z,std::min(a.z,b.z)-previous_z)?Clearance::clear:Clearance::blocked;
+            };
+            Plan raised=clamp_top_to_baseline(p,opt,current_only);
+            if(raised.status==Status::unchanged)return fail("head_current_layer_clamp_no_relief");
+            if(raised.status!=Status::changed)return fail("head_current_layer_clamp_unproven");
+            // The narrow-phase clamp is not itself authorization to emit:
+            // replay every corrected segment from a fresh tentative inventory.
+            // In particular, re-check the full tool against the new own strand.
+            if(!certify(raised))return fail(why.empty()?"clamp_recertification":why.c_str());
+            p=std::move(raised);used_clamp=true;
         }
         Geometry::ArcWelder::Path out;
         out.reserve(p.points.size());
@@ -251,7 +279,7 @@ public:
             out.push_back(s);
         }
         if(out.front().point!=path.front().point||out.back().point!=path.back().point)return fail("endpoint_rounding");
-        ++accepted;
+        ++accepted;if(used_clamp)++clamped_paths;
         return out;
     }
     void record(const ExtrusionAttributes &attr,const Geometry::ArcWelder::Path &path,bool contoured) {
