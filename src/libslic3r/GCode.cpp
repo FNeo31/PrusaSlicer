@@ -24,6 +24,7 @@
 #include "Geometry/Circle.hpp"
 #include "libslic3r.h"
 #include "libslic3r/GCode/ExtrusionProcessor.hpp"
+#include "libslic3r/GCode/TopFlowTexture.hpp"
 #include "I18N.hpp"
 #include "GCode.hpp"
 #include "Exception.hpp"
@@ -3524,6 +3525,44 @@ std::string GCodeGenerator::_extrude(
     // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
     speed = cap_speed(speed, m_config, m_writer.extruder()->id(), path_attr);
 
+    const int flow_texture_extruder = m_writer.extruder()->id();
+    const TopFlowTexture::Settings flow_texture{
+        m_config.top_flow_texture_intensity.value * .01,
+        m_config.top_flow_texture_spacing.value,
+        std::max(double(path_attr.width), m_config.nozzle_diameter.get_at(flow_texture_extruder))
+    };
+    // Top-only, fixed-height deposition. Do not mix with ironing, vase
+    // mode, bridges or scarf/ramped paths, and leave tiny lines/arcs alone.
+    bool texture_top = m_config.top_flow_texture.value &&
+        path_attr.role == ExtrusionRole::TopSolidInfill && !m_config.ironing.value &&
+        !m_config.spiral_vase.value && !this->on_first_layer() &&
+        !path_attr.overhang_attributes.has_value() && e_per_mm > 0. &&
+        flow_texture.effective_amplitude() > 0.;
+    if (texture_top) {
+        bool long_line = false;
+        for (auto p = std::next(path.begin()); p != path.end(); ++p) {
+            if (p->radius == 0 && p->e_fraction == 1.0 && p->height_fraction == 1.0 &&
+                std::prev(p)->height_fraction == 1.0 &&
+                flow_texture.eligible((GCodeFormatter::quantize(this->point_to_gcode(p->point)) -
+                    GCodeFormatter::quantize(this->point_to_gcode(std::prev(p)->point))).norm())) {
+                long_line = true; break;
+            }
+        }
+        texture_top = long_line;
+    }
+    if (texture_top) {
+        // The native cap_speed uses nominal volume. For this modulation
+        // enforce the *actual* peak, including the filament's multiplier.
+        const double peak_mm3 = path_attr.mm3_per_mm * flow_texture.peak_factor() *
+            std::max(1., m_config.extrusion_multiplier.get_at(flow_texture_extruder));
+        if (peak_mm3 > 0.) {
+            if (m_config.max_volumetric_speed.value > 0.)
+                speed = std::min(speed, m_config.max_volumetric_speed.value / peak_mm3);
+            const double filament_cap = m_config.filament_max_volumetric_speed.get_at(flow_texture_extruder);
+            if (filament_cap > 0.) speed = std::min(speed, filament_cap / peak_mm3);
+        }
+    }
+
     double F = speed * 60;  // convert mm/sec to mm/min
 
     // extrude arc or line
@@ -3638,7 +3677,30 @@ std::string GCodeGenerator::_extrude(
                         const Vec3d destination{to_3d(p, this->m_last_layer_z + (it->height_fraction - 1) * m_last_height)};
                         gcode += m_writer.extrude_to_xyz(destination, extrusion_amount);
                     } else {
-                        gcode += m_writer.extrude_to_xy(p, extrusion_amount, comment);
+                        // Only subdivide an ordinary existing XY segment.
+                        // Preserve the original endpoint and quantized E,
+                        // even in relative-extrusion mode.
+                        bool textured = false;
+                        if (texture_top && it->e_fraction == 1.0 && it->height_fraction == 1.0 &&
+                            std::prev(it)->height_fraction == 1.0 && flow_texture.eligible(line_length)) {
+                            const Vec2d delta = p-prev;
+                            const auto point = [&](double f) -> Vec2d {
+                                return f >= 1. ? p : GCodeFormatter::quantize(Vec2d(prev+f*delta));
+                            };
+                            const auto length_between = [&](double a,double b) {
+                                return (point(b)-point(a)).norm();
+                            };
+                            const auto seed = TopFlowTexture::segment_seed(
+                                uint32_t(std::llround(this->m_last_layer_z*1000.)),
+                                int64_t(std::llround(prev.x()*1000.)), int64_t(std::llround(prev.y()*1000.)),
+                                int64_t(std::llround(p.x()*1000.)), int64_t(std::llround(p.y()*1000.)));
+                            const auto segments = TopFlowTexture::plan(flow_texture, line_length, extrusion_amount,
+                                seed, length_between, [](double e){return GCodeFormatter::quantize_e(e);});
+                            for (const auto &segment : segments)
+                                gcode += m_writer.extrude_to_xy(point(segment.fraction), segment.extrusion, comment);
+                            textured = !segments.empty();
+                        }
+                        if (!textured) gcode += m_writer.extrude_to_xy(p, extrusion_amount, comment);
                     }
                 }
             } else {

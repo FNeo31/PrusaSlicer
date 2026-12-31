@@ -330,6 +330,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig* config)
     for (auto el : { "top_infill_extrusion_width", "top_solid_infill_speed" })
         toggle_field(el, has_top_solid_infill || (has_spiral_vase && has_bottom_solid_infill));
 
+    const bool can_texture_top = has_top_solid_infill && !has_spiral_vase && !config->opt_bool("ironing");
+    toggle_field("top_flow_texture", can_texture_top);
+    const bool texture_enabled = can_texture_top && config->opt_bool("top_flow_texture");
+    toggle_field("top_flow_texture_intensity", texture_enabled);
+    toggle_field("top_flow_texture_spacing", texture_enabled);
+
     bool have_default_acceleration = config->opt_float("default_acceleration") > 0;
     for (auto el : { "perimeter_acceleration", "infill_acceleration", "top_solid_infill_acceleration",
                     "solid_infill_acceleration", "external_perimeter_acceleration",
