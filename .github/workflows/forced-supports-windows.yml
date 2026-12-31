@@ -1,4 +1,4 @@
-name: PrusaSlicer suporte e não planar STEP Windows x64
+name: PrusaSlicer suporte e importação STEP Windows x64
 on:
   push:
     branches: [drago/forced-supports-buildplate]
@@ -37,11 +37,13 @@ jobs:
           New-Item -ItemType Directory portable
           Copy-Item C:/b/src/Release/*.exe, C:/b/src/Release/*.dll portable
           Copy-Item resources portable -Recurse
-          Copy-Item tools/nonplanar_preview/TESTAR_NO_PRUSASLICER.md portable/LE_ME.md
+          Copy-Item tools/nonplanar_preview/HEAD_IMPORT_TEST.md portable/LE_ME.md
           Copy-Item tools/nonplanar_preview/HEAD_IMPORT_TEST.md portable/Importar_Cabeca_STEP.md
-          Set-Content portable/Testar_Nao_Planar.cmd '@echo off
+          New-Item -ItemType Directory portable/fixtures
+          Copy-Item tests/data/nonplanar_head_origin.step, tests/data/nonplanar_head_origin.stl portable/fixtures
+          Set-Content portable/Testar_Cabeca.cmd '@echo off
           cd /d "%~dp0"
-          start "" "%~dp0prusa-slicer.exe" --datadir "%~dp0data-nao-planar"' -Encoding ascii
+          start "" "%~dp0prusa-slicer.exe" --datadir "%~dp0data-cabeca"' -Encoding ascii
           if (!(Test-Path portable/PrusaSlicer.dll)) { throw 'Missing DLL' }
           & ./portable/prusa-slicer-console.exe --help
           if ($LASTEXITCODE) { exit 1 }
@@ -55,10 +57,11 @@ jobs:
         run: python tests/check_forced_supports.py portable/prusa-slicer-console.exe
       - name: Verify native STEP and STL head import with original nozzle coordinates
         run: python tools/nonplanar_preview/test_head_import_cli.py portable/prusa-slicer-console.exe
-      - name: Verify optional Fuzzy Skin Z native extrusion with synthetic fixture
-        run: python tools/nonplanar_preview/test_fuzzy_cli.py portable/prusa-slicer-console.exe
+      - name: Verify import-only edition cannot enable unverified non-planar output modes
+        run: python tools/nonplanar_preview/test_import_only_cli.py portable/prusa-slicer-console.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: PrusaSlicer-2.9.8-STEP-FuzzyZ-Suportes-Forcados-Windows-x64
+          name: PrusaSlicer-2.9.8-STEP-ImportOnly-Suportes-Forcados-Windows-x64
           path: portable/
           retention-days: 3
+

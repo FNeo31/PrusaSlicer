@@ -102,14 +102,13 @@ struct PrintObjectInstance
     bool operator!=(const PrintObjectInstance &other) const { return !(*this == other); }
 };
 
-namespace NonPlanar { class NativeState; }
 } // namespace GCode
 
 class GCodeGenerator {
 
 public:
     GCodeGenerator(const Print* print = nullptr); // The default value is only used in unit tests.
-    ~GCodeGenerator();
+    ~GCodeGenerator() = default;
 
     // throws std::runtime_exception on error,
     // throws CanceledException through print->throw_if_canceled().
@@ -453,7 +452,6 @@ private:
     std::unique_ptr<SpiralVase>         m_spiral_vase;
     std::unique_ptr<GCodeFindReplace>   m_find_replace;
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
-    std::unique_ptr<GCode::NonPlanar::NativeState> m_nonplanar_top;
     std::unique_ptr<GCode::WipeTowerIntegration> m_wipe_tower;
 
     // Current fan speed set by dynamic fan speed control.

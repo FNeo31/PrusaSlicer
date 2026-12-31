@@ -246,7 +246,7 @@ class NonPlanarHeadDialog final : public wxDialog {
 public:
     const std::string &verified_envelope() const { return m_saved_envelope; }
     NonPlanarHeadDialog(wxWindow *parent, AppConfig &config, const std::string &printer)
-        : wxDialog(parent, wxID_ANY, t("Acabamento não planar — cabeça e bico"),
+        : wxDialog(parent, wxID_ANY, t("Cabeça e bico — importação e validação"),
                    wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
           m_config(config), m_section(section_for(printer))
     {
@@ -296,8 +296,8 @@ public:
         auto *note = new wxStaticText(this, wxID_ANY,
             t("Cruz laranja: ponta do bico no referencial original. STEP/STL em mm; Z para cima.\n"
               "Importa a cabeça com a ponta em (0,0,0) e a orientação X/Y/Z real.\n"
-              "Depois de guardar, ativa Z contouring em Definições de impressão > Camadas e perímetros. "
-              "Trajetórias não confirmadas permanecem planas. O modo é experimental; revê a pré-visualização."));
+              "Nesta edição, a cabeça é importada e a envolvente validada para diagnóstico. "
+              "Z Contouring, Fuzzy Z e camadas curvas ainda não estão disponíveis. Não modifica G-code."));
         root->Add(note, 0, wxEXPAND | wxALL, 10);
         auto *save_button = new wxButton(this, wxID_OK, t("Guardar"));
         auto *cancel = new wxButton(this, wxID_CANCEL, t("Cancelar"));
