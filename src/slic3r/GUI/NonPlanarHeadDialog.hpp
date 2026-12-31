@@ -207,7 +207,8 @@ class NonPlanarHeadDialog final : public wxDialog {
         auto envelope=GCode::NonPlanar::head_from_mesh(m_full_triangles,{nozzle.x(),nozzle.y(),nozzle.z()},dia,clearance,m_mesh_padding);
         if(!envelope){wxMessageBox(t("A envolvente não foi validada. A ponta tem de estar no ponto mais baixo do modelo e +Z para cima."),t("Envolvente"),wxOK|wxICON_WARNING,this);return;}
         m_preview_bands=envelope->bands;
-        m_info->SetLabel(m_info->GetLabel()+wxString::Format("\nEnvolvente: %zu bandas; folga adicional %.3f mm",m_preview_bands.size(),clearance));
+        m_info->SetLabel(m_info->GetLabel()+wxString::Format("\nEnvolvente: %zu bandas; folga adicional %.3f mm",m_preview_bands.size(),clearance) +
+            t("\nRetângulos verdes: limites externos. Cálculo usa perfis direcionais da geometria."));
         m_preview->Refresh();
     }
 
