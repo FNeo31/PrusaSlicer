@@ -1168,6 +1168,9 @@ static inline std::tuple<Polygons, Polygons, Polygons, float> detect_overhangs(
 
     const bool   support_auto    = object_config.support_material.value && object_config.support_material_auto.value;
     const bool   buildplate_only = ! annotations.buildplate_covered.empty();
+    // In the explicit 'enforcers on build plate only' combination, painted/volume
+    // enforcers must follow the same build-plate coverage as other support.
+    const bool   enforcers_from_plate_only = buildplate_only && !support_auto;
     // If user specified a custom angle threshold, convert it to radians.
     // Zero means automatic overhang detection.
     const double threshold_rad   = (object_config.support_material_threshold.value > 0) ?
@@ -1197,7 +1200,7 @@ static inline std::tuple<Polygons, Polygons, Polygons, float> detect_overhangs(
 
         // Cache support trimming polygons derived from lower layer polygons, possible merged with "on build plate only" trimming polygons.
         auto slices_margin_update = 
-            [&slices_margin, &lower_layer, &lower_layer_polygons, buildplate_only, has_enforcer, &annotations, layer_id]
+            [&slices_margin, &lower_layer, &lower_layer_polygons, buildplate_only, has_enforcer, enforcers_from_plate_only, &annotations, layer_id]
             (float slices_margin_offset, float no_interface_offset) {
             if (slices_margin.offset != slices_margin_offset) {
                 slices_margin.offset = slices_margin_offset;
@@ -1206,7 +1209,7 @@ static inline std::tuple<Polygons, Polygons, Polygons, float> detect_overhangs(
                     // What is the purpose of no_interface_offset? Likely to not trim the contact layer by lower layer regions that are too thin to extrude?
                     offset2(lower_layer.lslices, -no_interface_offset * 0.5f, slices_margin_offset + no_interface_offset * 0.5f, SUPPORT_SURFACES_OFFSET_PARAMETERS);
                 if (buildplate_only && !annotations.buildplate_covered[layer_id].empty()) {
-                    if (has_enforcer)
+                    if (has_enforcer && !enforcers_from_plate_only)
                         // Make a backup of trimming polygons before enforcing "on build plate only".
                         slices_margin.all_polygons = slices_margin.polygons;
                     // Trim the inflated contact surfaces by the top surfaces as well.
@@ -1369,11 +1372,17 @@ static inline std::tuple<Polygons, Polygons, Polygons, float> detect_overhangs(
                       { enforcers_united,                              { "enforcers",                  "blue",   0.5f } },
                       { { union_safety_offset_ex(enforcer_polygons) }, { "new_contacts",               "red",    "black", "", scaled<coord_t>(0.1f), 0.5f } } });
     #endif /* SLIC3R_DEBUG */
+                if (enforcers_from_plate_only)
+                    enforcer_polygons = diff(enforcer_polygons, annotations.buildplate_covered[layer_id]);
                 if (! enforcer_polygons.empty()) {
                     polygons_append(overhang_polygons, enforcer_polygons);
                     slices_margin_update(std::min(lower_layer_offset, float(scale_(gap_xy))), no_interface_offset);
                     polygons_append(contact_polygons, diff(enforcer_polygons, slices_margin.all_polygons.empty() ? slices_margin.polygons : slices_margin.all_polygons));
                 }
+                // The separate enforcer projection intentionally bypasses the plate-only
+                // trimming. Do not feed it in this strict combination.
+                if (enforcers_from_plate_only)
+                    enforcer_polygons.clear();
             }
         }
 

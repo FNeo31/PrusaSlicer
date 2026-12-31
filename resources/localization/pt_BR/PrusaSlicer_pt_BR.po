@@ -30205,3 +30205,7 @@ msgstr "erro do zlib %d"
 #: ../src/richtext/richtextbulletspage.cpp:288
 msgid "~"
 msgstr "~"
+
+# New FFF support mode
+msgid "For support enforcers on build plate only"
+msgstr "Somente suportes forçados a partir da mesa"

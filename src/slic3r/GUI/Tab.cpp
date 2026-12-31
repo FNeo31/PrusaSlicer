@@ -1069,7 +1069,7 @@ static wxString support_combo_value_for_config(const DynamicPrintConfig &config,
         ! config.opt_bool(support) ?
             _("None") :
                ((is_fff && !config.opt_bool("support_material_auto")) || (!is_fff && config.opt_bool("support_enforcers_only"))) ?
-                _("For support enforcers only") :
+                (is_fff && config.opt_bool(buildplate_only) ? _("For support enforcers on build plate only") : _("For support enforcers only")) :
                 (config.opt_bool(buildplate_only) ? _("Support on build plate only") :
                                                     _("Everywhere"));
 }

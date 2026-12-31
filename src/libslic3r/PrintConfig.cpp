@@ -3341,7 +3341,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_material_buildplate_only", coBool);
     def->label = L("Support on build plate only");
     def->category = L("Support material");
-    def->tooltip = L("Only create support if it lies on a build plate. Don't create support on a print.");
+    def->tooltip = L("Only create support if it lies on a build plate. Don't create support on a print. "
+                     "When auto-generated supports are disabled, this also restricts forced supports to the build plate.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 

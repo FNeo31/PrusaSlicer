@@ -100,6 +100,10 @@ FreqChangedParams::FreqChangedParams(wxWindow* parent)
                     new_conf.set_key_value("support_material_buildplate_only", new ConfigOptionBool(true));
                     if (printer_technology == ptFFF)
                         new_conf.set_key_value("support_material_auto", new ConfigOptionBool(true));
+                } else if (selection == _("For support enforcers on build plate only")) {
+                    assert(printer_technology == ptFFF);
+                    new_conf.set_key_value("support_material_buildplate_only", new ConfigOptionBool(true));
+                    new_conf.set_key_value("support_material_auto", new ConfigOptionBool(false));
                 } else if (selection == _("For support enforcers only")) {
                     assert(printer_technology == ptFFF);
                     new_conf.set_key_value("support_material_buildplate_only", new ConfigOptionBool(false));
@@ -121,6 +125,7 @@ FreqChangedParams::FreqChangedParams(wxWindow* parent)
         L("None"),
         L("Support on build plate only"),
         L("For support enforcers only"),
+        L("For support enforcers on build plate only"),
         L("Everywhere")
     });
     support_def.set_default_value(new ConfigOptionStrings{ "None" });
