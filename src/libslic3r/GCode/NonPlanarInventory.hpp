@@ -164,6 +164,12 @@ class Beads {
     std::vector<Bead> values;
 public:
     bool known=true;
+    std::optional<double> maximum_top() const {
+        if(!known||values.empty())return {};
+        double z=-std::numeric_limits<double>::infinity();
+        for(const auto &b:values)z=std::max({z,b.a.z,b.b.z});
+        return std::isfinite(z)?std::optional<double>(z):std::nullopt;
+    }
     void reset(){cells.clear(); values.clear(); known=true;}
     void invalidate(){known=false;}
     bool add(Bead b)
@@ -200,6 +206,23 @@ public:
             const double r=b.width*.5-.005;
             if(r>0 && std::abs(b.a.z-z)<.001 && std::abs(b.b.z-z)<.001 && dist_sq(p,b.a,b.b)<=r*r)
                 return true;
+        }
+        return false;
+    }
+    // Curved support: interpolate the actual previously deposited bead at the
+    // closest centerline point. The caller must pass the expected local shell
+    // top and allowed Z tolerance; never treat an unknown or high bead as support.
+    bool supports_curved(XY p,double z,double tolerance=.015) const
+    {
+        if(!known||!finite(p)||!std::isfinite(z)||!std::isfinite(tolerance)||tolerance<0||tolerance>.05)return false;
+        auto it=cells.find(key(idx(p.x),idx(p.y)));if(it==cells.end())return false;
+        for(auto i:it->second){const auto &b=values[i];
+            const double dx=b.b.x-b.a.x,dy=b.b.y-b.a.y,den=dx*dx+dy*dy;
+            if(!(den>1e-12))continue;
+            const double t=std::clamp(((p.x-b.a.x)*dx+(p.y-b.a.y)*dy)/den,0.,1.);
+            const double r=b.width*.5-.005;
+            const double top=b.a.z+(b.b.z-b.a.z)*t;
+            if(r>0&&std::abs(top-z)<=tolerance&&dist_sq(p,b.a,b.b)<=r*r)return true;
         }
         return false;
     }

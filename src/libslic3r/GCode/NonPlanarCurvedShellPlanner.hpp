@@ -21,7 +21,7 @@ struct CurvedCapProposal {
     enum class State { rejected, geometry_only } state=State::rejected;
     std::string reason;
     Rect footprint{};
-    double floor_z=0, roof_min=0, roof_max=0, volume=0;
+    double floor_z=0, roof_min=0, roof_max=0, volume=0, target_volume=0, width=0;
     std::size_t floor_layer=0;
     std::vector<CurvedShell> shells;
 };
@@ -39,7 +39,7 @@ inline double cap_bead_area(double w,double h) {
 // the rectangular roof/solid columns, using the original mesh and slices.
 template<class Height>
 CurvedCapProposal propose_cap(Rect r,double floor,const CapOptions &o,Height roof) {
-    CurvedCapProposal result; result.footprint=r; result.floor_z=floor;
+    CurvedCapProposal result; result.footprint=r; result.floor_z=floor; result.width=o.width;
     auto fail=[&](const char *why){ result.reason=why; result.shells.clear(); result.state=CurvedCapProposal::State::rejected;return result;};
     if(!finite(XY{r.x0,r.y0})||!finite(XY{r.x1,r.y1})||!std::isfinite(floor)||floor<0||
        !std::isfinite(o.width)||o.width<=.1||!std::isfinite(o.step)||o.step<=.02||o.step>.25||
@@ -90,7 +90,12 @@ CurvedCapProposal propose_cap(Rect r,double floor,const CapOptions &o,Height roo
             }
             if(path.spans.empty())return false;s.runs.push_back(std::move(path));return true;
         };
-        if(!run({{x0,y0},{x1,y0},{x1,y1},{x0,y1},{x0,y0}},true))return fail("failed to create shell wall");
+        // A closed wall starts at its highest vertex: the seam is approached
+        // from below, limiting contact with the already printed start.
+        std::vector<XY> wall{{x0,y0},{x1,y0},{x1,y1},{x0,y1}};
+        auto high=std::max_element(wall.begin(),wall.end(),[&](XY a,XY b){return *z_for(a)<*z_for(b);});
+        std::rotate(wall.begin(),high,wall.end());wall.push_back(wall.front());
+        if(!run(wall,true))return fail("failed to create shell wall");
         // Interior rows/columns alternate; perimeter and each uninterrupted
         // interior run are explicit. Rewriter must plan safe retract/travels.
         const bool along_x=(k%2)!=0;
@@ -99,10 +104,13 @@ CurvedCapProposal propose_cap(Rect r,double floor,const CapOptions &o,Height roo
         std::size_t rows=1+std::size_t(std::ceil((hi-lo)/pitch));
         for(std::size_t i=0;i<rows;++i){double u=lo+(hi-lo)*double(i)/double(rows-1);
             XY a=along_x?XY{x0+pitch,u}:XY{u,y0+pitch},b=along_x?XY{x1-pitch,u}:XY{u,y1-pitch};
-            if(i%2)std::swap(a,b);if(!run({a,b},false))return fail("failed to create shell fill");
+            // Print each independent run uphill (instead of forced zigzag).
+            // This also makes the final retract/lift less likely to rub a bead.
+            if(*z_for(a)>*z_for(b))std::swap(a,b);if(!run({a,b},false))return fail("failed to create shell fill");
         }
         result.volume+=s.volume;result.shells.push_back(std::move(s));
     }
+    result.target_volume=cap_volume;
     if(!std::isfinite(cap_volume)||cap_volume<=0||!std::isfinite(result.volume)||
        std::abs(result.volume-cap_volume)/cap_volume>.15)return fail("cap volume mismatch; cannot replace planar material");
     result.state=CurvedCapProposal::State::geometry_only;

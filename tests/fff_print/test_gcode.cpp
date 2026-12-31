@@ -464,3 +464,40 @@ TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-cod
     c.set_key_value("nonplanar_z_fuzzy_enabled",new ConfigOptionBool(false));
     REQUIRE(Test::slice({TestMesh::cube_20x20x20},c).find("; NONPLANAR_TOP path\n")==std::string::npos);
 }
+
+
+#include "libslic3r/GCode/NonPlanarCurvedWriter.hpp"
+TEST_CASE("Curved cap emits native XYZ and E only after complete motion certification", "[GCode][NonPlanar][CurvedEmitter]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    auto roof=[](XY p)->std::optional<double>{return 4.4+.015*p.x;};
+    const auto p=propose_cap({0,0,20,20},4.,CapOptions{},roof);
+    REQUIRE(p.state==CurvedCapProposal::State::geometry_only);
+    const HeadEnvelope test_head{.4,.15,{{{-.02,-.02,0},{.02,.02,.025}},{{-.15,-.15,.2},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};
+    Beads floor;
+    for(int j=0;j<=100;++j)REQUIRE(floor.add({{0,.2*j,4.},{20,.2*j,4.},.42,3.8}));
+    const CurvedMotionLimits limits{{-1,-1,22,22},10,20,2,2,.6,.06,.3,.25,.02};
+    const auto plan=certify_curved_motions(p,test_head,floor,{0,0,4.},limits,roof);
+    INFO(plan.reason);
+    REQUIRE(plan.certified);
+    Print print;Model model;
+    auto config=DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"use_relative_e_distances","0"}});
+    Test::init_print({TestMesh::cube_20x20x20},print,model,config);
+    GCodeWriter writer;writer.apply_print_config(print.config());writer.set_extruders({0});writer.set_extruder(0);
+    writer.update_position(Vec3d(0,0,4));
+    auto invalid=plan;invalid.certified=false;
+    REQUIRE_FALSE(emit_certified_shells(writer,invalid).has_value());
+    REQUIRE(writer.get_position().z()==4.);
+    const auto output=emit_certified_shells(writer,plan);
+    REQUIRE(output.has_value());
+    REQUIRE(output->find("; NONPLANAR_CURVED_SHELL 3")!=std::string::npos);
+    bool xyz_extrusion=false;double extrusion=0;
+    GCodeReader reader;
+    reader.parse_buffer(std::string("M82\nG92 E0\n")+*output,[&](GCodeReader &self,const GCodeReader::GCodeLine &line){
+        if(line.extruding(self)&&line.dist_XY(self)>0){extrusion+=line.dist_E(self);if(std::abs(line.dist_Z(self))>0.0001)xyz_extrusion=true;}
+    });
+    REQUIRE(xyz_extrusion);
+    REQUIRE(extrusion==Catch::Approx(plan.total_volume*writer.extruder()->e_per_mm3()).epsilon(.01));
+}
+
