@@ -6137,6 +6137,11 @@ CLIActionsConfigDef::CLIActionsConfigDef()
 
     // needs a model to process this actions
 
+    def = this->add("check_nonplanar_head", coString);
+    def->label = L("Check non-planar head model");
+    def->tooltip = L("Validate STEP/STL head geometry at nozzle origin (0,0,0), report the collision envelope as JSON, and exit without slicing or exporting G-code.");
+    def->set_default_value(new ConfigOptionString());
+
     def = this->add("info", coBool);
     def->label = L("Output Model Info");
     def->tooltip = L("Write information about the model to the console.");

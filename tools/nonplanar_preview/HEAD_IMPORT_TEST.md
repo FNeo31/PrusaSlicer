@@ -12,3 +12,9 @@
 Run `python tools/nonplanar_preview/test_fuzzy_cli.py PATH_TO_PRUSA_SLICER_CONSOLE` on a built candidate. Uses disposable cube and synthetic head, checks actual exported G-code and deletes temp files. A rejection/no accepted contour is a failed smoke test, not permission to print.
 
 Linked tests (CMake tests enabled): filter `[HeadImport]`, `[ZFuzzy]`, `[NonPlanar]`. The tests must pass on the target Windows build before claiming working integration. Physical validation on a small shallow slope/cube with the verified real head remains separate.
+
+## Exact head importer CLI (no additional C++ test build)
+
+`prusa-slicer-console.exe --check-nonplanar-head HEAD.step` (or `.stl`) calls the same native helper used in the dialog and reports JSON: original source bounds, padded envelope bounds, units, tip, triangle and band counts, and default nozzle diameter 0.4 mm (override with `--nozzle-diameter 0.6`). It uses 0.15 mm illustrative extra clearance; real clearance is set in the dialog. Success only confirms geometry, never physical safety; `physical_confirmed` is always false. Invalid geometry or below-tip Z exits nonzero. No G-code or profile is written. Do not mix with print/export actions.
+
+CI command: `python tools/nonplanar_preview/test_head_import_cli.py PATH_TO_PRUSA_SLICER_CONSOLE` exercises both native STEP and STL paths, original assembly extents and mesh padding; invalid STEP, missing file and a closed STL shifted below the nozzle are all required to fail. This uses the already built executable with its normal OCCT wrapper DLL and does not require `SLIC3R_BUILD_TESTS=ON`.
