@@ -1442,6 +1442,7 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
 
     if(m_nonplanar_top)file.write_format("; NONPLANAR_TOP accepted paths: %zu; planar top paths: %zu\n",
         m_nonplanar_top->count(),m_nonplanar_top->fallbacks());
+    if(m_nonplanar_top)file.write_format("; NONPLANAR_TOP diagnostics: %s\n",m_nonplanar_top->diagnostics().c_str());
     // Write end commands to file.
     file.write(this->retract_and_wipe());
     file.write(m_writer.set_fan(0));
@@ -3407,6 +3408,7 @@ std::string GCodeGenerator::_extrude(
     const bool native_region=m_nonplanar_top &&
         m_nonplanar_top->belongs(m_layer,m_current_instance.print_object);
     if(native_region) nonplanar_path=m_nonplanar_top->contour(path_attr,original_path);
+    else if(m_nonplanar_top&&path_attr.role==ExtrusionRole::TopSolidInfill)m_nonplanar_top->note_top_not_belonging();
     const auto &path=nonplanar_path?*nonplanar_path:original_path;
     std::string gcode;
     if(nonplanar_path)gcode+="; NONPLANAR_TOP path\n";

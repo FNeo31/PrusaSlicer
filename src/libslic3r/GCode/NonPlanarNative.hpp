@@ -3,6 +3,7 @@
 
 #include "NonPlanarInventory.hpp"
 #include "NonPlanarZFuzzy.hpp"
+#include <map>
 #include "../AABBTreeIndirect.hpp"
 #include "../Print.hpp"
 #include "../Layer.hpp"
@@ -38,6 +39,8 @@ class NativeState {
     bool valid_layer=false,active_layer=false,have_previous=false;
     const bool enabled=true;
     std::size_t accepted=0, fallback_paths=0;
+    std::size_t seen=0, invalidations=0, outside_top=0;
+    std::map<std::string,std::size_t> rejections;
 
     static XY local(const Slic3r::Point &p) {return {unscaled<double>(p.x()),unscaled<double>(p.y())};}
     static bool regular_segment(const Geometry::ArcWelder::Segment &p) {
@@ -123,10 +126,16 @@ public:
         return enabled && active_layer && layer && o==object && layer->object()==object &&
                std::abs(layer->print_z+z_offset-nominal_z)<.001;
     }
-    void invalidate(){current.invalidate();valid_layer=false;}
+    void invalidate(){current.invalidate();valid_layer=false;++invalidations;}
+    void note_top_not_belonging(){++outside_top;}
     bool is_active() const {return active_layer;}
     std::size_t count()const{return accepted;}
     std::size_t fallbacks()const{return fallback_paths;}
+    std::string diagnostics()const{
+        std::string out="seen="+std::to_string(seen)+" invalidations="+std::to_string(invalidations)+" outside_top="+std::to_string(outside_top);
+        for(const auto &[reason,n]:rejections)out+=" "+reason+"="+std::to_string(n);
+        return out;
+    }
 
     std::optional<double> roof(XY p)const{
         const Vec3d origin(p.x,p.y,ray_start),dir(0.,0.,-1.);
@@ -143,15 +152,17 @@ public:
     }
     std::optional<Geometry::ArcWelder::Path> contour(const ExtrusionAttributes &attrs,const Geometry::ArcWelder::Path &path) {
         if(attrs.role!=ExtrusionRole::TopSolidInfill)return {};
-        auto fail=[&]()->std::optional<Geometry::ArcWelder::Path>{++fallback_paths;return {};};
+        ++seen;
+        std::string why;
+        auto fail=[&](const char *reason)->std::optional<Geometry::ArcWelder::Path>{++fallback_paths;++rejections[reason];return {};};
         const double h=attrs.height, width=attrs.width;
-        if(!valid_layer||!current.known||!previous.known||path.size()<2||attrs.maybe_self_crossing||
-           !std::isfinite(h)||!std::isfinite(width)||std::abs(nominal_z-previous_z-h)>.001||
-           h<=min_height||width<h||
-           !std::all_of(path.begin(),path.end(),regular_segment))return fail();
+        if(!valid_layer||!current.known||!previous.known)return fail("inventory");
+        if(path.size()<2||attrs.maybe_self_crossing)return fail("path_topology");
+        if(!std::isfinite(h)||!std::isfinite(width)||std::abs(nominal_z-previous_z-h)>.001||h<=min_height||width<h)return fail("thickness");
+        if(!std::all_of(path.begin(),path.end(),regular_segment))return fail("nonlinear_or_scarf");
         const XY start=local(path.front().point),end=local(path.back().point);
         const double len=distance(start,end);
-        if(len<2.)return fail(); // short paths remain flat (safe endpoints).
+        if(len<2.)return fail("short_path"); // short paths remain flat (safe endpoints).
         const double ux=(end.x-start.x)/len,uy=(end.y-start.y)/len;
         const double nx=-uy,ny=ux;
         std::vector<XY> pts;
@@ -160,26 +171,27 @@ public:
         for(auto &s:path){
             const auto p=local(s.point);
             const double along=(p.x-start.x)*ux+(p.y-start.y)*uy;
-            if(std::abs((p.x-start.x)*nx+(p.y-start.y)*ny)>.002||along+1e-7<last)return fail();
+            if(std::abs((p.x-start.x)*nx+(p.y-start.y)*ny)>.002||along+1e-7<last)return fail("connected_noncollinear");
             pts.push_back(p);last=along;
         }
         // Verify support from emitted beads at the centre and footprint sides.
         // Query topmost upwards source face (never a cavity below the mesh).
         // Both margins are evaluated before any change to the original path.
         auto surface=[&](XY p)->std::optional<VerticalSample>{
-            if(!previous.supports(p,previous_z))return {};
+            if(!previous.supports(p,previous_z)){why="support_center";return {};}
             // Reject narrow edges or footprint support that is not proven.
             for(double d:{-.20*width,.20*width}){
                 const XY edge{p.x+d*nx,p.y+d*ny};
-                if(!previous.supports(edge,previous_z))return {};
+                if(!previous.supports(edge,previous_z)){why="support_edge";return {};}
             }
             auto z=roof(p);
-            if(!z || *z < nominal_z-max_drop-1e-6)return {};
+            if(!z){why="roof_ray";return {};}
+            if(*z<nominal_z-max_drop-1e-6){why="roof_below_limit";return {};}
             if(!fuzzy){
                 // Preserve the original ZAA behavior when texture is not selected.
                 for(double d:{-.20*width,.20*width}){
                     const auto side=roof({p.x+d*nx,p.y+d*ny});
-                    if(!side||std::abs(*side-*z)>max_slope*std::abs(d)+.001)return {};
+                    if(!side||std::abs(*side-*z)>max_slope*std::abs(d)+.001){why="roof_discontinuity";return {};}
                 }
                 return VerticalSample{*z,previous_z};
             }
@@ -190,17 +202,17 @@ public:
             for(const XY delta:{XY{-.20*width*nx,-.20*width*ny},XY{.20*width*nx,.20*width*ny},
                                 XY{-.20*width*ux,-.20*width*uy},XY{.20*width*ux,.20*width*uy}}){
                 const auto side=roof({p.x+delta.x,p.y+delta.y});
-                if(!side||std::abs(*side-*z)>max_slope*.20*width+.001)return {};
+                if(!side||std::abs(*side-*z)>max_slope*.20*width+.001){why="roof_discontinuity";return {};}
                 near_horizontal=near_horizontal && std::abs(*side-*z)<=flat_slope*.20*width+.001;
             }
-            if(!fuzzy || !near_horizontal){if(!zaa)return {};return VerticalSample{*z,previous_z};}
+            if(!fuzzy || !near_horizontal){if(!zaa){why="not_horizontal";return {};}return VerticalSample{*z,previous_z};}
             // TopSolidInfill may occur below another surface; the original
             // highest upward mesh hit must be within this layer's envelope.
-            if(*z>nominal_z+h*.5+.001)return {};
+            if(*z>nominal_z+h*.5+.001){why="roof_above_layer";return {};}
             double base=zaa?std::min(*z,nominal_z):nominal_z;
             const double amp=fuzzy_effective_amplitude(fuzzy_requested,fuzzy_spacing,h,min_height,max_drop,max_slope*.5);
             const auto depth=fuzzy_depth(p,amp,fuzzy_spacing);
-            if(!depth)return {};
+            if(!depth){why="invalid_texture";return {};}
             const double room=std::max(0.,std::min(base-previous_z-min_height,base-nominal_z+max_drop));
             return VerticalSample{base-std::min(*depth,room),previous_z};
         };
@@ -209,14 +221,18 @@ public:
             // Evaluate full tool against already emitted material. For the
             // candidate's own contiguous extrusion only, its tiny contact
             // disc may touch new material; all other bands remain tested.
-            if(!clear_head(current,a,b,head,nominal_z,std::min(a.z,b.z)-previous_z)||
-               !clear_head(tentative,a,b,head,nominal_z,std::min(a.z,b.z)-previous_z,true))
-                return Clearance::blocked;
-            return tentative.add({a,b,width,previous_z})?Clearance::clear:Clearance::unknown;
+            if(!clear_head(current,a,b,head,nominal_z,std::min(a.z,b.z)-previous_z)){why="head_current_layer";return Clearance::blocked;}
+            if(!clear_head(tentative,a,b,head,nominal_z,std::min(a.z,b.z)-previous_z,true)){why="head_same_strand";return Clearance::blocked;}
+            if(!tentative.add({a,b,width,previous_z})){why="tentative_inventory";return Clearance::unknown;}
+            return Clearance::clear;
         };
         const Options opt{nominal_z,h,width,min_height,max_slope,.1,.7,20000,.7};
         Plan p=plan_top_path(pts,opt,surface,swept);
-        if(p.status!=Status::changed)return fail();
+        if(p.status!=Status::changed){
+            if(!why.empty())return fail(why.c_str());
+            switch(p.status){case Status::unchanged:return fail("unchanged");case Status::unsafe:return fail("slope_or_gap");
+                case Status::invalid:return fail("invalid_geometry");case Status::ambiguous:return fail("ambiguous_surface");default:return fail("unknown");}
+        }
         Geometry::ArcWelder::Path out;
         out.reserve(p.points.size());
         for(const auto &q:p.points){
@@ -224,10 +240,10 @@ public:
             s.point=Slic3r::Point::new_scale(q.xyz.x,q.xyz.y);
             s.height_fraction=static_cast<float>(q.height_fraction);
             s.e_fraction=static_cast<float>(q.e_fraction);
-            if(!out.empty() && out.back().point==s.point)return fail();
+            if(!out.empty() && out.back().point==s.point)return fail("rounded_duplicate");
             out.push_back(s);
         }
-        if(out.front().point!=path.front().point||out.back().point!=path.back().point)return fail();
+        if(out.front().point!=path.front().point||out.back().point!=path.back().point)return fail("endpoint_rounding");
         ++accepted;
         return out;
     }
