@@ -3,10 +3,12 @@
 import argparse
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 
 p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--diagnostics-dir',help='Optional directory for synthetic CLI fixture artifacts; never use for real printing')
 p.add_argument('slicer',help='Path to prusa-slicer-console.exe (Windows) or prusa-slicer binary')
 a=p.parse_args()
 V=[(0,0,0),(20,0,0),(20,20,0),(0,20,0),(0,0,4),(20,0,4),(20,20,4),(0,20,4)]
@@ -17,6 +19,7 @@ nozzle_diameter = 0.4
 perimeters = 2
 fill_density = 100%
 fill_pattern = rectilinear
+top_fill_pattern = monotoniclines
 top_solid_layers = 3
 bottom_solid_layers = 3
 skirts = 0
@@ -52,6 +55,11 @@ with tempfile.TemporaryDirectory(prefix='prusa-fuzzy-not-for-printing-') as td:
         result=subprocess.run([a.slicer,'--export-gcode','--load',str(ini),'--output',str(out),str(stl)],capture_output=True,text=True)
         if result.returncode or not out.exists():raise RuntimeError(result.stdout+'\n'+result.stderr)
         text=out.read_text(errors='replace');count=text.count('; NONPLANAR_TOP path\n')
+        for line in text.splitlines():
+            if line.startswith('; NONPLANAR_TOP ready') or line.startswith('; NONPLANAR_TOP accepted') or line.startswith('; NONPLANAR_TOP diagnostics'): print(line)
+        if a.diagnostics_dir:
+            diag=pathlib.Path(a.diagnostics_dir);diag.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(out,diag/f'synthetic-fuzzy-{enabled}-DO-NOT-PRINT.gcode');shutil.copyfile(ini,diag/f'synthetic-fuzzy-{enabled}.ini')
         if not enabled:assert count==0, count
         else:
             assert '; NONPLANAR_TOP ready' in text, 'engine not ready: inspect diagnostic'
