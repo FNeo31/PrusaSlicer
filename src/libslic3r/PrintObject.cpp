@@ -930,7 +930,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "small_perimeter_speed"
             || opt_key == "solid_infill_speed"
             || opt_key == "first_layer_infill_speed"
-            || opt_key == "top_solid_infill_speed") {
+            || opt_key == "top_solid_infill_speed"
+            || opt_key == "top_flow_texture"
+            || opt_key == "top_flow_texture_intensity"
+            || opt_key == "top_flow_texture_spacing") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (
                opt_key == "wipe_into_infill"
