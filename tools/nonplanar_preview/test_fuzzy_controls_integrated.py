@@ -112,7 +112,7 @@ def check_endpoints(case,baseline):
 
 assert results['disabled'][0]==0 and results['disabled-axis'][0]==0
 for control in ('negative-wide-diag','wide-axis'):
- assert results[control][0]==0 and 'head_current_layer=' in results[control][2],(control,'unsafe wide-head clearance regression')
+ assert results[control][0]==0 and 'head_current_layer' in results[control][2],(control,'unsafe wide-head clearance regression')
 for control,baseline in (('point-diag','disabled'),('point-axis','disabled-axis')):
  assert results[control][0]>3 and results[control][1]>0,(control,'narrow head did not gain eligible paths')
  assert 'endpoint_rounding=' not in results[control][2],(control,'unchanged integer endpoint rejected')

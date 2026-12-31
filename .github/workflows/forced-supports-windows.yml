@@ -1,13 +1,14 @@
-name: Fuzzy Z endpoint capsule integrated diagnostic Windows x64
+name: Fuzzy Z clamp and NP3 measured probe diagnostic Windows x64
 on:
   pull_request:
     branches: [drago/forced-supports-buildplate]
     types: [opened, synchronize, reopened]
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
-    if: github.head_ref == 'drago/nonplanar-endpoints-capsule-candidate'
+    if: github.head_ref == 'drago/nonplanar-np3-head-profile-candidate'
     runs-on: windows-2022
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
@@ -58,17 +59,36 @@ jobs:
       - name: Verify native STEP and STL head import with original nozzle coordinates
         run: python tools/nonplanar_preview/test_head_import_cli.py portable/prusa-slicer-console.exe
       - name: Verify narrow capsule controls and exact original XY endpoints
-        run: python tools/nonplanar_preview/test_fuzzy_controls_integrated.py portable/prusa-slicer-console.exe synthetic-diagnostics
+        run: python tools/nonplanar_preview/test_fuzzy_controls_integrated.py portable/prusa-slicer-console.exe synthetic-diagnostics/controls
+      - name: Verify mirrored T-shaped partial-obstacle clamp
+        if: always() && steps.portable.outcome == 'success'
+        run: python tools/nonplanar_preview/test_fuzzy_clamp_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/clamp --expect-clamp
+      - name: Compare generic measured-cone probe NP1 and NP3
+        if: always() && steps.portable.outcome == 'success'
+        run: python tools/nonplanar_preview/test_fuzzy_measured_probe_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/probe-new
+      - name: Fetch already compiled deterministic baseline for identical probe comparison
+        if: always() && steps.portable.outcome == 'success'
+        id: baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: DIAGNOSTIC-ONLY-PrusaSlicer-FuzzyZ-Capsule-Windows-x64-NOT-VALIDATED-FOR-PRINTING
+          run-id: 53045745021
+          repository: FNeo31/PrusaSlicer
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: portable-baseline
+      - name: Compare identical generic probe with previous deterministic binary
+        if: always() && steps.baseline.outcome == 'success'
+        run: python tools/nonplanar_preview/test_fuzzy_measured_probe_cli.py portable-baseline/prusa-slicer-console.exe synthetic-diagnostics/probe-old --legacy-only
       - uses: actions/upload-artifact@v4
         if: always() && steps.portable.outcome == 'success'
         with:
-          name: DIAGNOSTIC-ONLY-PrusaSlicer-FuzzyZ-Capsule-Windows-x64-NOT-VALIDATED-FOR-PRINTING
+          name: DIAGNOSTIC-ONLY-PrusaSlicer-FuzzyZ-Clamp-NP3-Windows-x64-NOT-VALIDATED-FOR-PRINTING
           path: portable/
           retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Synthetic-FuzzyZ-Capsule-controls-DO-NOT-PRINT
+          name: Synthetic-FuzzyZ-Clamp-NP3-controls-DO-NOT-PRINT
           path: synthetic-diagnostics/
           if-no-files-found: warn
           retention-days: 1
