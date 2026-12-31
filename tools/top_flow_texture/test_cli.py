@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Future executable-level regression for the candidate. Never sends G-code to hardware."""
 import argparse, math, re, subprocess, tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('slicer',help='PrusaSlicer command-line executable')
+p.add_argument('--diagnostics-dir',type=Path,help='Keep generated fixtures/G-code for QA')
 args=p.parse_args()
 
 def make_box(path):
@@ -104,7 +106,9 @@ def check(base,texture,no_variation=False):
     else: assert changed>20 and subdivided>2,(changed,subdivided)
     return changed,subdivided
 
-with tempfile.TemporaryDirectory() as td:
+if args.diagnostics_dir:
+    args.diagnostics_dir.mkdir(parents=True,exist_ok=True)
+with (nullcontext(str(args.diagnostics_dir)) if args.diagnostics_dir else tempfile.TemporaryDirectory()) as td:
     d=Path(td);model=d/'fixture.stl';make_box(model)
     settings='''layer_height = 0.2
 first_layer_height = 0.2
@@ -127,7 +131,11 @@ gcode_flavor = marlin2
 '''
     def slice_file(label,relative,enabled,ironing=False,fixture=model):
         ini=d/(label+'.ini');out=d/(label+'.gcode')
-        ini.write_text(settings+f'use_relative_e_distances = {int(relative)}\ntop_flow_texture = {int(enabled)}\ntop_flow_texture_intensity = 15%\ntop_flow_texture_spacing = 2\nironing = {int(ironing)}\n')
+        # Marlin relative E is valid only when each layer resets E. The
+        # native preamble already emits M82/M83 from use_relative_e_distances;
+        # never add G92 E0 to an absolute-E layer (its validator forbids it).
+        mode_gcode = 'layer_gcode = G92 E0\n' if relative else 'layer_gcode = \n'
+        ini.write_text(settings+mode_gcode+f'use_relative_e_distances = {int(relative)}\ntop_flow_texture = {int(enabled)}\ntop_flow_texture_intensity = 15%\ntop_flow_texture_spacing = 2\nironing = {int(ironing)}\n')
         r=subprocess.run([args.slicer,'--load',str(ini),'--export-gcode','--output',str(out),str(fixture)],capture_output=True,text=True)
         assert r.returncode==0 and out.is_file(),(r.stdout,r.stderr)
         return gcode_moves(out)

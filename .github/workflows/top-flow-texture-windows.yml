@@ -39,6 +39,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cmake --build C:/b --config Release --parallel 3
       - name: Assemble isolated portable build
+        id: portable
         run: |
           New-Item -ItemType Directory portable
           Copy-Item C:/b/src/Release/*.exe, C:/b/src/Release/*.dll portable
@@ -66,10 +67,20 @@ jobs:
       - name: Verify import-only edition cannot enable unverified non-planar output modes
         run: python tools/nonplanar_preview/test_import_only_cli.py portable/prusa-slicer-console.exe
       - name: Verify top flow texture through the actual native G-code exporter
-        run: python tools/top_flow_texture/test_cli.py portable/prusa-slicer-console.exe
-      - uses: actions/upload-artifact@v4
+        run: python tools/top_flow_texture/test_cli.py portable/prusa-slicer-console.exe --diagnostics-dir flow-qa
+      - name: Preserve portable result, labelled by QA outcome
+        if: always() && steps.portable.outcome == 'success'
+        uses: actions/upload-artifact@v4
         with:
-          name: PrusaSlicer-2.9.8-TopFlowTexture-PlanarOnly-Windows-x64
+          name: ${{ job.status == 'success' && 'PrusaSlicer-2.9.8-TopFlowTexture-PlanarOnly-Windows-x64' || 'PrusaSlicer-TopFlowTexture-UNVALIDATED-via-failed-QA-DIAGNOSTIC-ONLY' }}
           path: portable/
+          retention-days: 1
+      - name: Preserve native G-code fixtures for diagnosis
+        if: always() && steps.portable.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TopFlowTexture-QA
+          path: flow-qa/
+          if-no-files-found: ignore
           retention-days: 1
 
