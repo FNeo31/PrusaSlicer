@@ -16,6 +16,7 @@ first_layer_height = 0.2
 nozzle_diameter = 0.4
 perimeters = 2
 fill_density = 100%
+fill_pattern = rectilinear
 top_solid_layers = 3
 bottom_solid_layers = 3
 skirts = 0
