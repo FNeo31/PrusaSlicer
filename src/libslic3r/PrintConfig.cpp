@@ -2969,6 +2969,19 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionFloat(.8));
 
+    def = this->add("nonplanar_curved_layers_enabled", coBool);
+    def->label = L("Curved layers (development candidate)");
+    def->category = L("Layers and Perimeters");
+    def->tooltip = L("Separate multi-shell curved-top mode. Native geometry preparation is implemented, but printing is refused until the complete emitter and collision validation are certified.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("nonplanar_curved_shells", coInt);
+    def->label = L("Curved top shells");
+    def->min = 2; def->max = 8;
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionInt(3));
+
     def = this->add("nonplanar_min_height", coFloat);
     def->label = L("Minimum contoured thickness");
     def->sidetext = L("mm");

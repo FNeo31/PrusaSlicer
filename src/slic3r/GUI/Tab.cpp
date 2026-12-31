@@ -1486,6 +1486,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("nonplanar_z_fuzzy_height");
         optgroup->append_single_option_line("nonplanar_z_fuzzy_spacing");
 
+        optgroup = page->new_optgroup(L("Curved layers (development candidate)"));
+        optgroup->append_single_option_line("nonplanar_curved_layers_enabled");
+        optgroup->append_single_option_line("nonplanar_curved_shells");
+
         optgroup = page->new_optgroup(L("Advanced"));
         optgroup->append_single_option_line("seam_position", category_path + "seam-position");
         optgroup->append_single_option_line("seam_gap_distance", category_path + "seam-gap-distance");

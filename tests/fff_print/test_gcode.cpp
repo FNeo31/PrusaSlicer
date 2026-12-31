@@ -400,6 +400,44 @@ TEST_CASE("Native nonplanar top uses actual source mesh and preserves unsupporte
     REQUIRE(commands(fallback)==commands(disabled));
 }
 
+#include "libslic3r/GCode/NonPlanarCurvedNative.hpp"
+TEST_CASE("True curved cap stages actual pre-perimeter slices without committing unsupported export", "[GCode][NonPlanar][CurvedCap]")
+{
+    using namespace Slic3r::GCode::NonPlanar;
+    std::vector<Vec3f> vertices={{0,0,0},{20,0,0},{20,20,0},{0,20,0},
+        {0,0,4.4f},{20,0,4.7f},{20,20,4.7f},{0,20,4.4f}};
+    std::vector<Vec3i> faces={{0,2,1},{0,3,2},{4,5,6},{4,6,7},
+        {0,1,5},{0,5,4},{1,2,6},{1,6,5},{2,3,7},{2,7,6},{3,0,4},{3,4,7}};
+    TriangleMesh ramp(vertices,faces);
+    DynamicPrintConfig c=DynamicPrintConfig::full_print_config();
+    c.set_deserialize_strict({{"layer_height","0.2"},{"first_layer_height","0.2"},{"skirts","0"},{"brim_width","0"},
+        {"arc_fitting","disabled"},{"scarf_seam_placement","nowhere"},{"ironing","0"},{"support_material","0"},
+        {"raft_layers","0"},{"complete_objects","0"},{"wipe_tower","0"},{"z_offset","0"},
+        {"nonplanar_curved_layers_enabled","0"},{"nonplanar_curved_shells","3"}});
+    const HeadEnvelope test_head{.4,.15,{{{-.18,-.18,0},{.18,.18,.05}},{{-.15,-.15,.10},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};
+    c.set_key_value("nonplanar_head_envelope",new ConfigOptionString(serialize_head(test_head)));
+    Print print; Model model;
+    Test::init_print({ramp},print,model,c);
+    auto *object=const_cast<PrintObject*>(print.objects().front());
+    object->slice(); // same actual pre-perimeter stage as production
+    std::string reason;
+    auto transaction=prepare_curved_transaction(*object,reason);
+    INFO(reason);
+    REQUIRE(transaction.has_value());
+    REQUIRE(transaction->proposal.shells.size()==3);
+    REQUIRE(transaction->proposal.roof_max-transaction->proposal.roof_min>.2);
+    REQUIRE_FALSE(transaction->cuts.empty());
+    for(auto &cut:transaction->cuts){
+        REQUIRE(cut.layer>transaction->proposal.floor_layer);
+        REQUIRE(cut.replacement.surfaces.empty());
+        REQUIRE(cut.original.surfaces.size()==object->get_layer(int(cut.layer))->get_region(0)->slices().surfaces.size());
+    }
+    REQUIRE_FALSE(transaction->export_ready());
+    c.set_key_value("nonplanar_curved_layers_enabled",new ConfigOptionBool(true));
+    // Mode is gated at real slice entry: never export geometry with missing caps.
+    REQUIRE_THROWS(Test::slice({ramp},c));
+}
+
 TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-code", "[GCode][NonPlanar][ZFuzzy]")
 {
     using namespace Slic3r::GCode::NonPlanar;
@@ -409,7 +447,7 @@ TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-cod
         {"skirts","0"},{"brim_width","0"},{"arc_fitting","disabled"},{"scarf_seam_placement","nowhere"},
         {"ironing","0"},{"support_material","0"},{"raft_layers","0"},{"complete_objects","0"},{"wipe_tower","0"},
         {"z_offset","0"},{"before_layer_gcode",""},{"layer_gcode",""},{"start_gcode",""},{"end_gcode",""},
-        {"binary_gcode","0"},{"nonplanar_top_enabled","0"},
+        {"binary_gcode","0"},{"nonplanar_top_enabled","0"},{"nonplanar_curved_layers_enabled","0"},
         {"nonplanar_z_fuzzy_enabled","1"},{"nonplanar_z_fuzzy_inherit","1"},
         {"fuzzy_skin_point_dist","0.8"},{"fuzzy_skin_thickness","0.06"}});
     const HeadEnvelope test_head{.4,.15,{{{-.18,-.18,0},{.18,.18,.05}},{{-.15,-.15,.10},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};

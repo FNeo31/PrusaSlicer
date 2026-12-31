@@ -854,6 +854,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                nonplanar_z_fuzzy_inherit))
     ((ConfigOptionFloat,               nonplanar_z_fuzzy_height))
     ((ConfigOptionFloat,               nonplanar_z_fuzzy_spacing))
+    ((ConfigOptionBool,                nonplanar_curved_layers_enabled))
+    ((ConfigOptionInt,                 nonplanar_curved_shells))
     ((ConfigOptionFloat,               nonplanar_min_height))
     ((ConfigOptionFloat,               nonplanar_max_slope))
     ((ConfigOptionFloat,               nonplanar_max_drop))

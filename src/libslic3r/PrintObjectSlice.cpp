@@ -15,6 +15,7 @@
 #include <cstddef>
 
 #include "ClipperUtils.hpp"
+#include "GCode/NonPlanarCurvedNative.hpp"
 #include "ElephantFootCompensation.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
@@ -538,6 +539,16 @@ void PrintObject::slice()
     m_layers = new_layers(this, generate_object_layers(m_slicing_params, layer_height_profile));
     this->slice_volumes();
     m_print->throw_if_canceled();
+    // Real native pre-perimeter stage. The curved cap replaces entire planar
+    // regions only as part of the future atomic commit with certified shell
+    // export. At present, refusing an explicitly selected mode is safer than
+    // silently omitting planar material or exporting a misleading planar print.
+    if(m_print->config().nonplanar_curved_layers_enabled.value){
+        std::string reason;
+        auto pending=GCode::NonPlanar::prepare_curved_transaction(*this,reason);
+        if(!pending || !pending->export_ready())
+            throw SlicingError(std::string("Curved layers (development candidate): ")+reason);
+    }
 #if 0
     // Layer::slicing_errors is no more set since 1.41.1 or possibly earlier, thus this code
     // was not really functional for a long day and nobody missed it.

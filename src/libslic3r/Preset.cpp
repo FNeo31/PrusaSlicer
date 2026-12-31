@@ -476,6 +476,7 @@ static std::vector<std::string> s_Preset_print_options {
     "seam_position", "staggered_inner_seams", "seam_gap_distance",
     "external_perimeters_first", "fill_density", "fill_pattern", "top_fill_pattern", "bottom_fill_pattern",
     "nonplanar_top_enabled", "nonplanar_min_height", "nonplanar_max_slope", "nonplanar_max_drop",
+    "nonplanar_curved_layers_enabled", "nonplanar_curved_shells",
     "nonplanar_z_fuzzy_enabled", "nonplanar_z_fuzzy_inherit", "nonplanar_z_fuzzy_height", "nonplanar_z_fuzzy_spacing",
     "scarf_seam_placement", "scarf_seam_only_on_smooth", "scarf_seam_start_height", "scarf_seam_entire_loop", "scarf_seam_length", "scarf_seam_max_segment_length", "scarf_seam_on_inner_perimeters",
     "infill_every_layers", /*"infill_only_where_needed",*/ "solid_infill_every_layers", "fill_angle", "bridge_angle",
