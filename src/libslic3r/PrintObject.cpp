@@ -677,6 +677,7 @@ FillLightning::GeneratorPtr PrintObject::prepare_lightning_infill_data()
 
 void PrintObject::clear_layers()
 {
+    m_curved_transaction.reset();
     for (Layer *l : m_layers)
         delete l;
     m_layers.clear();

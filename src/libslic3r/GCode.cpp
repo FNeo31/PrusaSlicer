@@ -27,6 +27,7 @@
 #include "I18N.hpp"
 #include "GCode.hpp"
 #include "GCode/NonPlanarNative.hpp"
+#include "GCode/NonPlanarCurvedValidation.hpp"
 #include "Exception.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Geometry/ConvexHull.hpp"
@@ -638,11 +639,12 @@ void GCodeGenerator::do_export(Print* print, const char* path, GCodeProcessorRes
 
     BOOST_LOG_TRIVIAL(info) << "Exporting G-code..." << log_memory_info();
 
-    // Remove the old g-code if it exists.
-    boost::nowide::remove(path);
-
+    // A development-only curved dry-run may never remove or replace a prior
+    // printable file. Normal export behavior is unchanged.
+    const bool curved_dry_run=print->config().nonplanar_curved_layers_enabled.value;
+    if(!curved_dry_run)boost::nowide::remove(path);
     std::string path_tmp(path);
-    path_tmp += ".tmp";
+    path_tmp += curved_dry_run?".curved-validation.tmp":".tmp";
 
     m_processor.initialize(path_tmp);
     m_processor.set_print(print);
@@ -653,6 +655,7 @@ void GCodeGenerator::do_export(Print* print, const char* path, GCodeProcessorRes
 
     try {
         this->_do_export(*print, file, thumbnail_cb);
+        if(curved_dry_run)throw Slic3r::SlicingError("Curved cap validation floor was not exercised; no G-code published.");
         file.flush();
         if (file.is_error()) {
             file.close();
@@ -1054,7 +1057,13 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
     m_enable_cooling_markers = true;
     this->apply_print_config(print.config());
     m_nonplanar_top.reset();
-    if (print.config().nonplanar_top_enabled.value || print.config().nonplanar_z_fuzzy_enabled.value) {
+    m_nonplanar_curved_validation.reset();
+    if(print.config().nonplanar_curved_layers_enabled.value){
+        if(print.objects().size()!=1||!print.objects().front()->curved_transaction())
+            throw Slic3r::SlicingError("Missing curved cap transaction; no G-code published.");
+        const auto *obj=print.objects().front();
+        m_nonplanar_curved_validation=std::make_unique<GCode::NonPlanar::NativeCurvedValidation>(*obj,*obj->curved_transaction());
+    }else if (print.config().nonplanar_top_enabled.value || print.config().nonplanar_z_fuzzy_enabled.value) {
         std::string reason;
         m_nonplanar_top=GCode::NonPlanar::NativeState::create(print,reason);
         // Keep default-off export identical. This opt-in diagnostic distinguishes
@@ -2907,6 +2916,13 @@ LayerResult GCodeGenerator::process_layer(
     }
 
 
+    if(m_nonplanar_curved_validation&&m_nonplanar_curved_validation->is_floor(print_z)){
+        const auto report=m_nonplanar_curved_validation->validate_and_exercise(m_writer);
+        // Intentional even on success. The validation path used the original
+        // planar slices, so replacement commit and export are not authorized.
+        throw Slic3r::SlicingError(report);
+    }
+
     BOOST_LOG_TRIVIAL(trace) << "Exported layer " << layer.id() << " print_z " << print_z <<
     log_memory_info();
 
@@ -3703,6 +3719,12 @@ std::string GCodeGenerator::_extrude(
     }
 
     this->last_position = path.back().point;
+    if(m_nonplanar_curved_validation&&m_nonplanar_curved_validation->is_floor(m_last_layer_z)){
+        if(m_nonplanar_curved_validation->belongs(m_layer,m_current_instance.print_object)){
+            const Vec2d shift=point_to_gcode(Point(0,0));
+            m_nonplanar_curved_validation->record(path_attr,path,{shift.x(),shift.y()});
+        }else m_nonplanar_curved_validation->invalidate();
+    }
     if(m_nonplanar_top&&m_nonplanar_top->is_active()){
         if(native_region)m_nonplanar_top->record(path_attr,path,bool(nonplanar_path));
         else if(!path_attr.role.is_skirt())m_nonplanar_top->invalidate();

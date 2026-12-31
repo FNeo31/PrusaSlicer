@@ -19,12 +19,15 @@ struct PendingRegionCut {
 struct NativeCurvedTransaction {
     CurvedCapProposal proposal;
     HeadEnvelope head;
+    TriangleMesh source_mesh;
     std::vector<PendingRegionCut> cuts;
     // Intentionally NOT commit-ready. Pending cuts are atomic with a future
     // certified native emitter; applying them early would remove plastic without
     // replacement shells. Retain the original layers in this candidate.
     bool export_ready() const { return false; }
 };
+inline bool cap_comments_only(const std::string &text){std::istringstream input(text);std::string line;
+    while(std::getline(input,line)){auto at=line.find_first_not_of(" \t\r");if(at!=std::string::npos&&line[at]!=';')return false;}return true;}
 inline bool same_rectangle(const ExPolygon &e,const Rect &r) {
     if(!e.holes.empty()||e.contour.points.size()<4)return false;
     const auto b=get_extents(e);
@@ -44,6 +47,9 @@ inline std::optional<NativeCurvedTransaction> prepare_curved_transaction(const P
        o.has_support_material()||o.has_brim()||o.is_mm_painted()||o.is_fuzzy_skin_painted()||
        c.complete_objects.value||c.spiral_vase.value||c.wipe_tower.value||c.skirts.value!=0||
        c.arc_fitting!=ArcFittingType::Disabled||std::abs(c.z_offset.value)>.0001||
+       !cap_comments_only(c.start_gcode.value)||!cap_comments_only(c.before_layer_gcode.value)||!cap_comments_only(c.layer_gcode.value)||
+       !c.post_process.values.empty()||!c.gcode_substitutions.values.empty()||!print.model().custom_gcode_per_print_z().gcodes.empty()||
+       c.max_volumetric_extrusion_rate_slope_positive.value>0||c.max_volumetric_extrusion_rate_slope_negative.value>0||
        std::abs(o.config().xy_size_compensation.value)>.0001||
        std::abs(o.slicing_parameters().object_print_z_min)>.001||o.layer_count()<5)
         return fail("experimental rectangular cap requires one normal object and no raft, supports, brim or extra paths");
@@ -125,6 +131,7 @@ inline std::optional<NativeCurvedTransaction> prepare_curved_transaction(const P
         tr.cuts.push_back({i,original,SurfaceCollection{}});
     }
     if(tr.cuts.empty())return fail("nothing to replace");
+    tr.source_mesh=std::move(mesh);
     reason=tr.proposal.reason;return tr;
 }
 }}}

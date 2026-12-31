@@ -102,7 +102,7 @@ struct PrintObjectInstance
     bool operator!=(const PrintObjectInstance &other) const { return !(*this == other); }
 };
 
-namespace NonPlanar { class NativeState; }
+namespace NonPlanar { class NativeState; class NativeCurvedValidation; }
 } // namespace GCode
 
 class GCodeGenerator {
@@ -454,6 +454,7 @@ private:
     std::unique_ptr<GCodeFindReplace>   m_find_replace;
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
     std::unique_ptr<GCode::NonPlanar::NativeState> m_nonplanar_top;
+    std::unique_ptr<GCode::NonPlanar::NativeCurvedValidation> m_nonplanar_curved_validation;
     std::unique_ptr<GCode::WipeTowerIntegration> m_wipe_tower;
 
     // Current fan speed set by dynamic fan speed control.

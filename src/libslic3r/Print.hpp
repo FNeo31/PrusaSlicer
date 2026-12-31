@@ -56,6 +56,7 @@ class ModelObject;
 class Print;
 class PrintObject;
 class SupportLayer;
+namespace GCode { namespace NonPlanar { struct NativeCurvedTransaction; }}
 
 namespace FillAdaptive {
     struct Octree;
@@ -306,6 +307,7 @@ public:
 
     // Whoever will get a non-const pointer to PrintObject will be able to modify its layers.
     LayerPtrs&                   layers()               { return m_layers; }
+    const std::shared_ptr<const GCode::NonPlanar::NativeCurvedTransaction>& curved_transaction() const { return m_curved_transaction; }
     SupportLayerPtrs&            support_layers()       { return m_support_layers; }
 
     // Bounding box is used to align the object infill patterns, and to calculate attractor for the rear seam.
@@ -467,6 +469,7 @@ private:
 
     SlicingParameters                       m_slicing_params;
     LayerPtrs                               m_layers;
+    std::shared_ptr<const GCode::NonPlanar::NativeCurvedTransaction> m_curved_transaction;
     SupportLayerPtrs                        m_support_layers;
 
     // this is set to true when LayerRegion->slices is split in top/internal/bottom

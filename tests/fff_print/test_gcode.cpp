@@ -413,6 +413,8 @@ TEST_CASE("True curved cap stages actual pre-perimeter slices without committing
     c.set_deserialize_strict({{"layer_height","0.2"},{"first_layer_height","0.2"},{"skirts","0"},{"brim_width","0"},
         {"arc_fitting","disabled"},{"scarf_seam_placement","nowhere"},{"ironing","0"},{"support_material","0"},
         {"raft_layers","0"},{"complete_objects","0"},{"wipe_tower","0"},{"z_offset","0"},
+        {"start_gcode",""},{"before_layer_gcode",""},{"layer_gcode",""},{"end_gcode",""},
+        {"fill_density","100%"},{"top_solid_layers","6"},
         {"nonplanar_curved_layers_enabled","0"},{"nonplanar_curved_shells","3"}});
     const HeadEnvelope test_head{.4,.15,{{{-.18,-.18,0},{.18,.18,.05}},{{-.15,-.15,.10},{.15,.15,.25}},{{-.5,-.5,2},{.5,.5,2.1}}}};
     c.set_key_value("nonplanar_head_envelope",new ConfigOptionString(serialize_head(test_head)));
@@ -434,8 +436,11 @@ TEST_CASE("True curved cap stages actual pre-perimeter slices without committing
     }
     REQUIRE_FALSE(transaction->export_ready());
     c.set_key_value("nonplanar_curved_layers_enabled",new ConfigOptionBool(true));
-    // Mode is gated at real slice entry: never export geometry with missing caps.
-    REQUIRE_THROWS(Test::slice({ramp},c));
+    // Production is still gated. Exercise actual planar floor inventory and
+    // native writer in a non-publishing dry-run; unsupported floors must not
+    // create output. A later linked regression will verify certificate success.
+    try { (void)Test::slice({ramp},c); FAIL("Development dry-run must not export printable G-code"); }
+    catch(const std::exception &e){INFO(e.what());REQUIRE(std::string(e.what()).find("Curved")!=std::string::npos);}
 }
 
 TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-code", "[GCode][NonPlanar][ZFuzzy]")
@@ -464,7 +469,6 @@ TEST_CASE("Fuzzy Z is independent of normal Fuzzy Skin and uses native top G-cod
     c.set_key_value("nonplanar_z_fuzzy_enabled",new ConfigOptionBool(false));
     REQUIRE(Test::slice({TestMesh::cube_20x20x20},c).find("; NONPLANAR_TOP path\n")==std::string::npos);
 }
-
 
 #include "libslic3r/GCode/NonPlanarCurvedWriter.hpp"
 TEST_CASE("Curved cap emits native XYZ and E only after complete motion certification", "[GCode][NonPlanar][CurvedEmitter]")
@@ -500,4 +504,3 @@ TEST_CASE("Curved cap emits native XYZ and E only after complete motion certific
     REQUIRE(xyz_extrusion);
     REQUIRE(extrusion==Catch::Approx(plan.total_volume*writer.extruder()->e_per_mm3()).epsilon(.01));
 }
-

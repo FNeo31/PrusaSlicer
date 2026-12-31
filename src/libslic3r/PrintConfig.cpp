@@ -2972,7 +2972,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("nonplanar_curved_layers_enabled", coBool);
     def->label = L("Curved layers (development candidate)");
     def->category = L("Layers and Perimeters");
-    def->tooltip = L("Separate multi-shell curved-top mode. Native geometry preparation is implemented, but printing is refused until the complete emitter and collision validation are certified.");
+    def->tooltip = L("Separate multi-shell curved-top mode. Performs a native floor and writer validation dry run without publishing G-code or removing planar material. Production cut/export remain disabled.");
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 

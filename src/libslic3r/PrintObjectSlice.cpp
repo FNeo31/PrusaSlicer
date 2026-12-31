@@ -546,8 +546,11 @@ void PrintObject::slice()
     if(m_print->config().nonplanar_curved_layers_enabled.value){
         std::string reason;
         auto pending=GCode::NonPlanar::prepare_curved_transaction(*this,reason);
-        if(!pending || !pending->export_ready())
+        if(!pending)
             throw SlicingError(std::string("Curved layers (development candidate): ")+reason);
+        // Store the pending replacements and original mesh for a real floor
+        // inventory dry-run in native G-code generation. No slice is cut here.
+        m_curved_transaction=std::make_shared<const GCode::NonPlanar::NativeCurvedTransaction>(std::move(*pending));
     }
 #if 0
     // Layer::slicing_errors is no more set since 1.41.1 or possibly earlier, thus this code
