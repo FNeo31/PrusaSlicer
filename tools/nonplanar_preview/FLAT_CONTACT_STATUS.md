@@ -1,0 +1,17 @@
+# Flat-face process-contact tolerance (independent math candidate)
+
+No native emission or settings/UI activation. Do not print. User-facing setting, if later integrated, must explicitly say **Flat nozzle face contact tolerance relative to planar baseline (experimental)**, default `0.00 mm`, range `0..0.05 mm`, with separate physically measured outer flat-face radius (NOT orifice diameter) and explicit confirmation. Unknown or invalid face measurement cannot enable it. The user has not selected a positive tolerance. This optional physical material-compression assumption is not proof of safe print; it must not be silently enabled or inferred from the requested Fuzzy amplitude. No first-millimetre blanket exemption.
+
+## Geometry and contact proof
+
+Compute a conservative upper cap for measured face radius from the projected convex hull of actual lower-plane coplanar mesh triangles (subtract CAD uncertainty and 0.002mm inward). User-selected radius must be at/below that cap and confirmed. A hull can contain holes (e.g. nozzle orifice), which does not imply actual metal coverage; user confirms the actual flat circular process-contact region. The contact region is further reduced by an inscribed 32-sided polygon and numerical inward padding.
+
+For each vertical head band, reconstruct the circumscribed directional convex footprint (or legacy broad box). Portion at or above user tolerance retains complete collision checking. For the lower portion, calculate the complement of the inscribed face polygon via union of exterior half-plane intersections; every such outer piece is still screened with complete swept-tool collision. All ambiguity fails; upper cone/body/duct are never exempted. Add a conservative face-ceiling above tolerance so previously deposited material inside the contact zone cannot be pressed farther than the chosen extra tolerance. The original strict nominal baseline must itself clear, all current emitted material must be at/below nominal, and the complete ordinary current/own-strand checks continue; zero tolerance routes exactly to original `clear_head`.
+
+## Local C++20 test
+
+Synthetic generic cone, flat outer Ø1, orifice config Ø0.4. Source coplanar bound≈0.497398mm; explicit confirmed radius=.49, T=.05. Zero strict check rejects localized compression; optional T=.05 accepts localized contact within measured region. A bead under the outer conical ring, excess pressure, elevated or unknown occupancy, unconfirmed or oversized face radius and T>.05 are rejected. Nominal plane tangency allowed as before. 3264 sampled points of the low outer cone remain covered by checked pieces, not exempt. This is a geometric test of optional model only, NOT physical proof of polymer deformation.
+
+## Native integration not yet implemented
+
+Need persist actual measured bottom-face bound from exact imported mesh through profile data (new tagged format or explicit trusted metadata, legacy records lack this proof), expose radius and tolerance visibly, require physical confirmation, validate options and recertify full native path and adjusted extrusion/travel. Only apply in known downward/nominal-baseline mode; raised/unknown state rejects rather than assumes baseline. Test T=0 exact current G-code behavior and T=.05 synthetic probe; no claim complete coverage, since neighboring bead may genuinely hit the outer cone. Need integrated code review plus physical printer validation before release. This branch is separate from atomic clamp+NP3 and positive-height dry-run.
