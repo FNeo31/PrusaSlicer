@@ -1,12 +1,13 @@
-name: PrusaSlicer suporte e não planar STEP Windows x64
+name: Fuzzy Z native diagnostic Windows x64
 on:
-  push:
+  pull_request:
     branches: [drago/forced-supports-buildplate]
-  workflow_dispatch:
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
 jobs:
   windows:
+    if: github.head_ref == 'drago/nonplanar-fuzzy-native-diagnostics'
     runs-on: windows-2022
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
@@ -56,9 +57,16 @@ jobs:
       - name: Verify native STEP and STL head import with original nozzle coordinates
         run: python tools/nonplanar_preview/test_head_import_cli.py portable/prusa-slicer-console.exe
       - name: Verify optional Fuzzy Skin Z native extrusion with synthetic fixture
-        run: python tools/nonplanar_preview/test_fuzzy_cli.py portable/prusa-slicer-console.exe
+        run: python tools/nonplanar_preview/test_fuzzy_cli.py portable/prusa-slicer-console.exe --diagnostics-dir synthetic-diagnostics
       - uses: actions/upload-artifact@v4
         with:
-          name: PrusaSlicer-2.9.8-STEP-FuzzyZ-Suportes-Forcados-Windows-x64
+          name: DIAGNOSTIC-ONLY-PrusaSlicer-FuzzyZ-Windows-x64-NOT-VALIDATED-FOR-PRINTING
           path: portable/
-          retention-days: 3
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Synthetic-FuzzyZ-diagnostics-DO-NOT-PRINT
+          path: synthetic-diagnostics/
+          if-no-files-found: warn
+          retention-days: 1
