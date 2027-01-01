@@ -22,9 +22,11 @@ int main()
     assert(!deserialize_head("NP1 0.4 0.15 1 -1 -1 -0.1 1 1 2"));
     assert(!deserialize_head(packed+" trailing"));
     auto cad=head_from_mesh(t,{0,0,0},.4,.15,.02);
-    assert(cad&&cad->mesh_padding==.02&&serialize_head(*cad).find("NP2 ")==0);
+    assert(cad&&cad->mesh_padding==.02&&serialize_head(*cad).find("NP3 ")==0);
     auto roundtrip=deserialize_head(serialize_head(*cad));assert(roundtrip&&roundtrip->mesh_padding==.02);
-    assert(deserialize_head(packed)->mesh_padding==0.); // legacy STL remains supported
+    assert(deserialize_head(packed)->mesh_padding==0.);
+    auto old=*profile;old.footprints.clear();assert(serialize_head(old).find("NP1 ")==0);assert(deserialize_head(serialize_head(old))->footprints.empty());
+    auto oldcad=*cad;oldcad.footprints.clear();assert(serialize_head(oldcad).find("NP2 ")==0);assert(deserialize_head(serialize_head(oldcad))->footprints.empty());
     assert(cad->bands.front().lo.x<=profile->bands.front().lo.x-.019999);
     assert(cad->bands.front().lo.z==0.); // no below-tip geometry or translation
     auto slightly_above=t;for(auto &tri:slightly_above)for(auto &v:tri)v.z+=.005;

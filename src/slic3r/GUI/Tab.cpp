@@ -1474,6 +1474,19 @@ void TabPrint::build()
         optgroup->append_single_option_line("thick_bridges", category_path + "thick_bridges");
         optgroup->append_single_option_line("overhangs", category_path + "detect-bridging-perimeters");
 
+        optgroup = page->new_optgroup(L("Z contouring (experimental)"));
+        optgroup->append_single_option_line("nonplanar_top_enabled");
+        optgroup->append_single_option_line("nonplanar_region_order_enabled");
+        optgroup->append_single_option_line("nonplanar_min_height");
+        optgroup->append_single_option_line("nonplanar_max_slope");
+        optgroup->append_single_option_line("nonplanar_max_drop");
+
+        optgroup = page->new_optgroup(L("Fuzzy skin Z (exposed tops)"));
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_enabled");
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_inherit");
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_height");
+        optgroup->append_single_option_line("nonplanar_z_fuzzy_spacing");
+
         optgroup = page->new_optgroup(L("Advanced"));
         optgroup->append_single_option_line("seam_position", category_path + "seam-position");
         optgroup->append_single_option_line("seam_gap_distance", category_path + "seam-gap-distance");
@@ -1497,6 +1510,9 @@ void TabPrint::build()
         optgroup->append_single_option_line("fuzzy_skin", category_path + "fuzzy-skin-type");
         optgroup->append_single_option_line("fuzzy_skin_thickness", category_path + "fuzzy-skin-thickness");
         optgroup->append_single_option_line("fuzzy_skin_point_dist", category_path + "fuzzy-skin-point-distance");
+        optgroup->append_single_option_line("top_flow_texture");
+        optgroup->append_single_option_line("top_flow_texture_intensity");
+        optgroup->append_single_option_line("top_flow_texture_spacing");
 
         optgroup = page->new_optgroup(L("Only one perimeter"));
         category_path = "layers-and-perimeters_1748/#";

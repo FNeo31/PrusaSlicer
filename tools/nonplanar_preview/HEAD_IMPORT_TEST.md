@@ -1,18 +1,24 @@
-# PrusaSlicer — teste da importação da cabeça (edição sem impressão não planar)
+# Head import and native Fuzzy Z smoke tests
 
-Esta edição permite importar STEP (incluindo assemblies completos) ou STL, verificar a ponta no referencial original, visualizar a envolvente e guardar o perfil. **Não contém os modos de impressão Z Contouring, Fuzzy Z ou camadas curvas.** As trajetórias e G-code de impressão permanecem planares (inclui suporte forçado desde a base e Scarf anteriormente testado). O ensaio de Fuzzy Z de integração não passou; essa função fica na branch de desenvolvimento, não nesta edição.
+`tests/data/nonplanar_head_origin.step` and `.stl` are deliberately synthetic, asymmetric CAD fixtures, **not real printer heads**. Do not print any G-code produced with them. Both have nozzle tip at `(0,0,0)`, source X bounds -1..7 mm, Y -5..1 mm, Z 0..6 mm. STEP head import uses the existing OCCT wrapper with 0.005 mm absolute chord deflection / 5 degree angular deflection and 0.02 mm profile expansion, without plate centering, scaling or changing axes. Use **Verificar envolvente**: bands in XZ/YZ and orange nozzle tip. The source orientation and full real physical assembly must still be confirmed before saving a printer profile. The requested physical clearance is additional to the CAD mesh uncertainty. A model below the tip, incomplete STEP mesh, or missing head is rejected.
 
-A origem do modelo deve ser a ponta do bico em (0,0,0), XYZ na orientação real, unidades mm. Inclui ventoinhas, coberturas e todos os componentes físicos. A importação STEP utiliza o OCCT existente, tolerância linear 0,005 mm, angular 5° e envolvente conservadora com mais 0,02 mm; a folga escolhida no menu é adicional. Não há translação/escala automática.
+## GUI check (Windows)
+1. Open head setup and import `tests/data/nonplanar_head_origin.step`. Z/X/Y tip fields must be 0; displayed extents must match above. Click Verificar envolvente; bands must show.
+2. Repeat with STL; same source extents, zero triangulation padding, no recentring. Set tip Z to 0.1 and verify: reject. Return Z to zero.
+3. For the real CAD/physical head, confirm exact orientation and matching nozzle, all hardware/components, and a conservative extra clearance; do not print using synthetic geometry.
+4. Fuzzy Skin Z controls are under Print Settings > Layers and Perimeters: enable, inherit wall settings (default), independent depth and spacing. Normal side-wall Fuzzy Skin controls are unchanged. Effective depth is always capped by minimum layer gap, slope, maximum drop and collision checks.
 
-1. Abre `Testar_Cabeca.cmd` (directório `data-cabeca` isolado). Configuração → Não planar: cabeça e bico → Importar STEP / STL.
-2. Importa o assembly completo; não precisa fundir sólidos. Confirma dimensões e XYZ. A cruz laranja é a ponta. Verificar envolvente mostra bandas verdes nas elevações XZ/YZ.
-3. Se a cabeça tiver geometria abaixo de Z0, a orientação ou origem estão erradas e não é possível validar. STEP com faces abertas/incompletas é recusado. Confirma montagem e ponta reais antes de gravar perfil.
-4. Os exemplos incluídos em `fixtures/nonplanar_head_origin.step`/`.stl` é apenas desenho matemático, não corresponde a nenhuma impressora: X[-1;7], Y[-5;1], Z[0;6] mm; envelope STEP X[-1.02;7.02], Y[-5.02;1.02], Z[0;6.02]. Nunca utilizar para impressão física.
+## CLI smoke test (generated G-code only)
+Run `python tools/nonplanar_preview/test_fuzzy_cli.py PATH_TO_PRUSA_SLICER_CONSOLE` on a built candidate. Uses disposable cube and synthetic head, checks actual exported G-code and deletes temp files. A rejection/no accepted contour is a failed smoke test, not permission to print.
 
-## Diagnóstico CLI
+Linked tests (CMake tests enabled): filter `[HeadImport]`, `[ZFuzzy]`, `[NonPlanar]`. The tests must pass on the target Windows build before claiming working integration. Physical validation on a small shallow slope/cube with the verified real head remains separate.
 
-`prusa-slicer-console.exe --check-nonplanar-head HEAD.step` (ou `.stl`) chama o mesmo importador da janela e apresenta JSON com tip, dimensões, envolvente e tolerância. Sem G-code, sem guardar perfil. `--nozzle-diameter 0.6` é opcional; predefinição 0,4 e folga demonstrativa 0,15 mm. `physical_confirmed` é sempre false: este diagnóstico apenas verifica geometria.
+## Exact head importer CLI (no additional C++ test build)
 
-## Teste CI
+`prusa-slicer-console.exe --check-nonplanar-head HEAD.step` (or `.stl`) calls the same native helper used in the dialog and reports JSON: original source bounds, padded envelope bounds, units, tip, triangle and band counts, and default nozzle diameter 0.4 mm (override with `--nozzle-diameter 0.6`). It uses 0.15 mm illustrative extra clearance; real clearance is set in the dialog. Success only confirms geometry, never physical safety; `physical_confirmed` is always false. Invalid geometry or below-tip Z exits nonzero. No G-code or profile is written. Do not mix with print/export actions.
 
-`python tools/nonplanar_preview/test_head_import_cli.py PATH_TO_PRUSA_SLICER_CONSOLE` testa os dois formatos, geometria e casos inválidos. `python tools/nonplanar_preview/test_import_only_cli.py PATH_TO_PRUSA_SLICER_CONSOLE` verifica que os modos não planares não existem nesta edição. O ensaio Fuzzy Z mantém-se no candidato experimental para corrigir o problema identificado.
+CI command: `python tools/nonplanar_preview/test_head_import_cli.py PATH_TO_PRUSA_SLICER_CONSOLE` exercises both native STEP and STL paths, original assembly extents and mesh padding; invalid STEP, missing file and a closed STL shifted below the nozzle are all required to fail. This uses the already built executable with its normal OCCT wrapper DLL and does not require `SLIC3R_BUILD_TESTS=ON`.
+
+## Optional private preloaded Ender head
+
+The Windows portable app may look for `heads/Ender_FN_Head_Simplificada.stl` beside `prusa-slicer.exe`. This file is not bundled by public CI. If supplied privately, first-time opening of the setup imports it with the exact same STL importer; otherwise select it normally or use **Cabeça Ender simplificada...**. The orange tip is still checked at (0,0,0). Physical confirmation is always unchecked after load; independently verify the real assembly, orientation, nozzle and clearance before saving. Removing a model and saving the empty profile does not automatically reimport it next time. Neither copying the file nor the CLI diagnostic certifies printing.

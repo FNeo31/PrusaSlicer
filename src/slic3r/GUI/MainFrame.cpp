@@ -1785,12 +1785,16 @@ void MainFrame::init_menubar_as_editor()
         wxString::FromUTF8("Configurar a geometria da cabeça para o modo não planar experimental"),
         [this](wxCommandEvent &) {
             if (!m_plater || m_plater->printer_technology() != ptFFF) return;
-            NonPlanarHeadDialog dlg(this, *wxGetApp().app_config,
-                wxGetApp().preset_bundle->printers.get_edited_preset().name);
-            if(dlg.ShowModal()==wxID_OK){
-                DynamicPrintConfig cfg;
-                cfg.set_key_value("nonplanar_head_envelope",new ConfigOptionString(dlg.verified_envelope()));
-                load_config(cfg);
+            try {
+                NonPlanarHeadDialog dlg(this, *wxGetApp().app_config,
+                    wxGetApp().preset_bundle->printers.get_edited_preset().name);
+                if (dlg.ShowModal() == wxID_OK) {
+                    DynamicPrintConfig cfg;
+                    cfg.set_key_value("nonplanar_head_envelope", new ConfigOptionString(dlg.verified_envelope()));
+                    load_config(cfg);
+                }
+            } catch (const std::exception &e) {
+                show_error(this, std::string("Não foi possível abrir ou guardar a configuração da cabeça não planar.\n") + e.what());
             }
         }, "", nullptr,
         [this]() { return m_plater != nullptr && m_plater->printer_technology() == ptFFF; }, this);

@@ -8,6 +8,7 @@
 ///|/
 #include "libslic3r/Technologies.hpp"
 #include "GUI_App.hpp"
+#include "ConfigMenuRouting.hpp"
 #include "GUI_Init.hpp" // IWYU pragma: keep
 #include "GUI_ObjectList.hpp"
 #include "GUI_ObjectManipulation.hpp"
@@ -2749,7 +2750,7 @@ wxMenu* GUI_App::get_config_menu(MainFrame* main_frame)
     }
     local_menu->Append(config_id_base + ConfigMenuWifiConfigFile, _L("Wi-Fi Configuration File"), _L("Generate a file to be loaded by a Prusa printer to configure its Wi-Fi connection."));
 
-    local_menu->Bind(wxEVT_MENU, [this, config_id_base](wxEvent &event) {
+    bind_config_menu_commands(local_menu, config_id_base, int(ConfigMenuCnt), [this, config_id_base](wxEvent &event) {
         switch (event.GetId() - config_id_base) {
         case ConfigMenuWizard:
             run_wizard(ConfigWizard::RR_USER);
@@ -2861,6 +2862,7 @@ wxMenu* GUI_App::get_config_menu(MainFrame* main_frame)
         }
         break;
         default:
+            event.Skip(); // Do not swallow unrelated configuration-menu commands.
             break;
         }
     });
