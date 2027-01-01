@@ -2943,6 +2943,13 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("nonplanar_region_order_enabled", coBool);
+    def->label = L("Low-first region ordering (experimental)");
+    def->category = L("Layers and Perimeters");
+    def->tooltip = L("Try a complete top region in low-to-high order. Requires Z contouring, one verified head profile and no geometric Fuzzy Skin Z. Unsupported regions are kept entirely planar.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("nonplanar_z_fuzzy_enabled", coBool);
     def->label = L("Fuzzy skin Z (exposed tops)");
     def->category = L("Layers and Perimeters");

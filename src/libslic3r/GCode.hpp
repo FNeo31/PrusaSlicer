@@ -309,6 +309,7 @@ private:
         const InstanceToPrint &print_instance
     );
 
+    std::optional<std::string> try_extrude_ordered_region(const InfillRange &range, std::string_view comment);
     std::string extrude_infill_ranges(
         const std::vector<InfillRange> &infill_ranges,
         const std::string &commment
@@ -494,7 +495,7 @@ private:
         bool emit_bridge_fan_end   = true;
     };
 
-    std::string                         _extrude(const ExtrusionAttributes &attribs, const Geometry::ArcWelder::Path &path, std::string_view description, double speed, const EmitModifiers &emit_modifiers = EmitModifiers());
+    std::string                         _extrude(const ExtrusionAttributes &attribs, const Geometry::ArcWelder::Path &path, std::string_view description, double speed, const EmitModifiers &emit_modifiers = EmitModifiers(), bool certified_region = false);
 
     void                                print_machine_envelope(GCodeOutputStream &file, const Print &print);
     std::string                         _process_start_gcode(const Print &print, unsigned int current_extruder_id);

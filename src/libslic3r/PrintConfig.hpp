@@ -850,6 +850,7 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionEnum<ArcFittingType>, arc_fitting))
     ((ConfigOptionBool,                nonplanar_top_enabled))
+    ((ConfigOptionBool,                nonplanar_region_order_enabled))
     ((ConfigOptionBool,                nonplanar_z_fuzzy_enabled))
     ((ConfigOptionBool,                nonplanar_z_fuzzy_inherit))
     ((ConfigOptionFloat,               nonplanar_z_fuzzy_height))

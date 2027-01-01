@@ -1476,6 +1476,7 @@ void TabPrint::build()
 
         optgroup = page->new_optgroup(L("Z contouring (experimental)"));
         optgroup->append_single_option_line("nonplanar_top_enabled");
+        optgroup->append_single_option_line("nonplanar_region_order_enabled");
         optgroup->append_single_option_line("nonplanar_min_height");
         optgroup->append_single_option_line("nonplanar_max_slope");
         optgroup->append_single_option_line("nonplanar_max_drop");

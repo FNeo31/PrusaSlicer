@@ -5,6 +5,7 @@
 #include "NonPlanarZFuzzy.hpp"
 #include "NonPlanarEndpoint.hpp"
 #include "NonPlanarClamp.hpp"
+#include "NonPlanarRegionOrder.hpp"
 #include <map>
 #include "../AABBTreeIndirect.hpp"
 #include "../Print.hpp"
@@ -35,7 +36,7 @@ class NativeState {
     AABBTreeIndirect::Tree<3,float> tree;
     double ray_start=0, nominal_z=0,previous_z=0,z_offset=0;
     double min_height=0,max_slope=0,max_drop=0;
-    bool zaa=true, fuzzy=false;
+    bool zaa=true, fuzzy=false, region_order=false;
     double fuzzy_requested=0, fuzzy_spacing=0;
     Beads previous,current;
     bool valid_layer=false,active_layer=false,have_previous=false;
@@ -49,10 +50,10 @@ class NativeState {
         return p.linear() && p.height_fraction==1.f && p.e_fraction==1.f;
     }
     NativeState(const PrintObject *obj,HeadEnvelope envelope,TriangleMesh m,double offset,
-                double min_h,double slope,double drop,bool zaa_on,bool fuzzy_on,double fuzzy_h,double fuzzy_d):
+                double min_h,double slope,double drop,bool zaa_on,bool fuzzy_on,double fuzzy_h,double fuzzy_d,bool region_on):
         object(obj),head(std::move(envelope)),mesh(std::move(m)),
         tree(AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(mesh.its.vertices,mesh.its.indices,1e-5f)),
-        ray_start(mesh.bounding_box().max.z()+1.),z_offset(offset),min_height(min_h),max_slope(slope),max_drop(drop),zaa(zaa_on),fuzzy(fuzzy_on),fuzzy_requested(fuzzy_h),fuzzy_spacing(fuzzy_d) {}
+        ray_start(mesh.bounding_box().max.z()+1.),z_offset(offset),min_height(min_h),max_slope(slope),max_drop(drop),zaa(zaa_on),fuzzy(fuzzy_on),region_order(region_on),fuzzy_requested(fuzzy_h),fuzzy_spacing(fuzzy_d) {}
 
 public:
     // Only configurations whose current-layer deposited inventory this writer
@@ -60,6 +61,9 @@ public:
     static std::unique_ptr<NativeState> create(const Print &print, std::string &reason) {
         const auto &c=print.config();
         auto fail=[&](const char *why)->std::unique_ptr<NativeState>{reason=why;return nullptr;};
+        const bool region_on=c.nonplanar_region_order_enabled.value;
+        if(region_on&&(!c.nonplanar_top_enabled.value||c.nonplanar_z_fuzzy_enabled.value))
+            return fail("region ordering requires Z contouring and no geometric fuzzy texture");
         auto envelope=deserialize_head(c.nonplanar_head_envelope.value);
         if(!envelope) return fail("missing or invalid verified head envelope");
         if(print.objects().size()!=1 || print.num_object_instances()!=1 || c.nozzle_diameter.values.size()!=1 ||
@@ -112,7 +116,7 @@ public:
         reason="verified profile; only straight, exposed, supported top paths";
         return std::unique_ptr<NativeState>(new NativeState(obj,std::move(*envelope),std::move(src),c.z_offset.value,
           c.nonplanar_min_height.value,std::tan(c.nonplanar_max_slope.value*3.14159265358979323846/180.),c.nonplanar_max_drop.value,
-          c.nonplanar_top_enabled.value,c.nonplanar_z_fuzzy_enabled.value,fuzzy_h,fuzzy_d));
+          c.nonplanar_top_enabled.value,c.nonplanar_z_fuzzy_enabled.value,fuzzy_h,fuzzy_d,region_on));
     }
 
     void next_layer(double z){
@@ -152,8 +156,9 @@ public:
         if(!std::isfinite(z))return {};
         return z;
     }
+    bool orders_region()const{return region_order;}
     std::optional<Geometry::ArcWelder::Path> contour(const ExtrusionAttributes &attrs,const Geometry::ArcWelder::Path &path) {
-        if(attrs.role!=ExtrusionRole::TopSolidInfill)return {};
+        if(region_order||attrs.role!=ExtrusionRole::TopSolidInfill)return {};
         ++seen;
         std::string why;
         auto fail=[&](const char *reason)->std::optional<Geometry::ArcWelder::Path>{++fallback_paths;++rejections[reason];return {};};
@@ -282,6 +287,123 @@ public:
         ++accepted;if(used_clamp)++clamped_paths;
         return out;
     }
+
+    struct RegionInput {
+        const ExtrusionAttributes *attrs;
+        const Geometry::ArcWelder::Path *path;
+    };
+    template<class BedQuery>
+    RegionPlan prepare_region(const std::vector<RegionInput> &input,
+                               XYZ entry,XYZ exit,double max_z,BedQuery &&bed) const {
+        const auto fail=[](const char *why){return RegionPlan{false,why,{}};};
+        if(!region_order||!valid_layer||!current.known||!previous.known||input.empty()||input.size()>256)
+            return fail("region_inventory");
+        const double h=nominal_z-previous_z;
+        if(!std::isfinite(h)||h<=min_height||!region_snap(nominal_z)||!region_snap(previous_z))return fail("region_thickness");
+        std::vector<RegionLine> lines;
+        const auto q=[](double x){return GCodeFormatter::quantize_xyzf(x);};
+        const auto fixture=[&](XY p,double nx,double ny,double width)->std::optional<double>{
+            std::optional<double> z=roof(p);
+            if(!z||*z>nominal_z+.001||*z<nominal_z-max_drop-.001||
+               *z<previous_z+min_height-.001||!previous.supports(p,previous_z))return {};
+            // Existing support and surface slope evidence on both footprint sides.
+            for(double d:{-.20*width,.20*width}){
+                const XY e{p.x+d*nx,p.y+d*ny};
+                const auto side=roof(e);
+                if(!previous.supports(e,previous_z)||!side||std::abs(*side-*z)>max_slope*std::abs(d)+.001)return {};
+            }
+            return z;
+        };
+        std::size_t nv=0;
+        for(std::size_t i=0;i<input.size();++i){
+            const auto &attr=*input[i].attrs;
+            const auto &path=*input[i].path;
+            if(attr.role!=ExtrusionRole::TopSolidInfill||attr.maybe_self_crossing||
+               attr.overhang_attributes||path.size()<2||!std::all_of(path.begin(),path.end(),regular_segment)||
+               !std::isfinite(attr.width)||attr.width<h||
+               !std::isfinite(attr.height)||std::abs(attr.height-h)>.001||
+               !std::isfinite(attr.mm3_per_mm)||attr.mm3_per_mm<=0)return fail("region_ineligible_path");
+            RegionLine line{i,{},attr.width};
+            const auto a0=local(path.front().point),b0=local(path.back().point);
+            const XY a{q(a0.x),q(a0.y)},b{q(b0.x),q(b0.y)};
+            const double length=distance(a,b);
+            if(length<2)return fail("region_short_path");
+            // Actual native points form one straight monotone original line.
+            // Preserve every original G-code endpoint; sample at <=0.1mm.
+            const double ux=(b.x-a.x)/length,uy=(b.y-a.y)/length,nx=-uy,ny=ux;
+            double prior=-1;
+            for(const auto &seg:path){
+                const auto p0=local(seg.point);
+                const XY p{q(p0.x),q(p0.y)};
+                const double along=(p.x-a.x)*ux+(p.y-a.y)*uy;
+                if(std::abs((p.x-a.x)*nx+(p.y-a.y)*ny)>.002||along+1e-8<prior)
+                    return fail("region_noncollinear");
+                prior=along;
+            }
+            if(nv>=20000)return fail("region_sample_limit");
+            std::vector<XY> samples{a};
+            for(std::size_t j=1;j<path.size();++j){
+                const auto p0=local(path[j-1].point),p1=local(path[j].point);
+                const XY u{q(p0.x),q(p0.y)},v{q(p1.x),q(p1.y)};
+                const auto count=std::max<std::size_t>(1,std::size_t(std::ceil(distance(u,v)/.099)));
+                if(samples.size()>20000-nv||count>20000-nv-samples.size())return fail("region_sample_limit");
+                for(std::size_t k=1;k<=count;++k){
+                    const double t=double(k)/count;
+                    XY p{k==count?v.x:q(u.x+(v.x-u.x)*t),k==count?v.y:q(u.y+(v.y-u.y)*t)};
+                    if(p.x==samples.back().x&&p.y==samples.back().y)continue;
+                    samples.push_back(p);
+                }
+            }
+            if(samples.size()<2||samples.size()>20000-nv)return fail("region_sample_limit");
+            nv+=samples.size();
+            for(const auto p:samples){
+                const auto z=fixture(p,nx,ny,attr.width);
+                if(!z)return fail("region_source_support");
+                // Never lower below the actual roof, retaining original nominal
+                // height beside the edges to preserve the established perimeter.
+                const double along=(p.x-a.x)*ux+(p.y-a.y)*uy;
+                const double fade=std::clamp(std::min(along-.7,length-along-.7)/.7,0.,1.);
+                const double desired=nominal_z-(nominal_z-std::min(nominal_z,*z))*fade;
+                const double actual=q(std::min(nominal_z,std::ceil((desired-1e-9)*1000.)/1000.));
+                line.points.push_back({p.x,p.y,actual});
+            }
+            lines.push_back(std::move(line));
+        }
+        // Each rounded segment is checked again at both ends and midpoint
+        // (including side support); continuous motion is checked independently
+        // by the unchanged conservative inventory sweeps.
+        const auto geometry=[&](XYZ a,XYZ b,double w,bool e){
+            if(!bed(a,b))return Clearance::unknown;
+            if(!e)return Clearance::clear;
+            const double dx=b.x-a.x,dy=b.y-a.y,len=std::hypot(dx,dy);
+            if(len<=1e-8)return Clearance::blocked;
+            for(double t:{0.,.5,1.}){
+                const XY p{a.x+dx*t,a.y+dy*t};
+                const auto roof_z=fixture(p,-dy/len,dx/len,w);
+                if(!roof_z||a.z+(b.z-a.z)*t<*roof_z-.001)return Clearance::unknown;
+            }
+            return Clearance::clear;
+        };
+        RegionOptions opt{q(nominal_z),q(previous_z),min_height,max_drop,max_slope,q(nominal_z+.2),max_z};
+        auto plan=plan_region_low_first(lines,head,current,opt,entry,exit,geometry);
+        if(plan.accepted&&plan.variable_z_length<=1e-8)
+            return fail("region_no_varying_Z"); // avoid added travels for a flat print
+        return plan;
+    }
+    std::optional<Beads> region_commit_inventory(const RegionPlan &p)const {
+        if(!p.accepted||!current.known)return {};
+        Beads copy=current;
+        for(const auto &cmd:p.commands)
+            if(cmd.extruding&&!copy.add({cmd.a,cmd.b,cmd.width,previous_z}))return {};
+        return copy;
+    }
+    void region_accepted(Beads &&inventory,std::size_t line_count){
+        current=std::move(inventory);accepted+=line_count;seen+=line_count;
+    }
+    void region_rejected(const std::string &reason,std::size_t line_count){
+        fallback_paths+=line_count;seen+=line_count;++rejections[reason];
+    }
+
     void record(const ExtrusionAttributes &attr,const Geometry::ArcWelder::Path &path,bool contoured) {
         if(!active_layer||!current.known||path.size()<2)return;
         if(attr.role.is_skirt()||attr.role.is_support()||attr.role==ExtrusionRole::WipeTower){
