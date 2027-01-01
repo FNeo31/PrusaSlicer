@@ -14,6 +14,8 @@
 #include <wx/dcbuffer.h>
 #include <wx/dialog.h>
 #include <wx/filedlg.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
 #include <wx/panel.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -184,6 +186,31 @@ class NonPlanarHeadDialog final : public wxDialog {
         m_preview->Refresh();
     }
 
+    static wxString local_ender_head()
+    {
+        wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
+        wxFileName mesh(exe.GetPath(), t("Ender_FN_Head_Simplificada.stl"));
+        mesh.AppendDir(t("heads"));
+        return mesh.GetFullPath();
+    }
+
+    void use_local_ender_head()
+    {
+        const wxString path = local_ender_head();
+        if (!wxFileName::FileExists(path)) {
+            wxMessageBox(t("O ficheiro privado da cabeça não está na pasta heads junto ao executável.\n"
+                           "Seleciona o STL simplificado Ender_FN_Head_Simplificada.stl (ou o STEP original)."),
+                         t("Cabeça Ender simplificada"), wxOK | wxICON_INFORMATION, this);
+            browse();
+            return;
+        }
+        try {
+            load_head(path, true); // Same importer, same validation, confirmation stays unchecked.
+        } catch (const std::exception &e) {
+            wxMessageBox(t("O modelo não foi importado.\n") + from_u8(e.what()), t("Importação da cabeça"), wxOK | wxICON_ERROR, this);
+        }
+    }
+
     void browse()
     {
         wxFileDialog picker(this, t("Importar modelo da cabeça"), "", "",
@@ -277,6 +304,9 @@ public:
         auto *import = new wxButton(this, wxID_ANY, t("Importar STEP / STL..."));
         auto *remove = new wxButton(this, wxID_ANY, t("Retirar modelo"));
         buttons->Add(import, 0, wxRIGHT, 6);
+        auto *ender = new wxButton(this, wxID_ANY, t("Cabeça Ender simplificada..."));
+        buttons->Add(ender, 0, wxRIGHT, 6);
+        ender->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { use_local_ender_head(); });
         buttons->Add(remove,0,wxRIGHT,6);
         auto *verify = new wxButton(this,wxID_ANY,t("Verificar envolvente"));
         buttons->Add(verify);
@@ -322,11 +352,19 @@ public:
         SetSizerAndFit(root);
         SetMinSize(GetSize());
         CentreOnParent();
-        m_path = from_u8(m_config.get(m_section, "mesh"));
+        std::string saved_path;
+        const bool had_saved_path = m_config.get(m_section, "mesh", saved_path);
+        m_path = from_u8(saved_path);
         if (!m_path.empty()) {
             try { load_head(m_path); }
             catch (const std::exception &) {
                 m_info->SetLabel(t("O modelo guardado não está acessível. Volta a importá-lo."));
+            }
+        } else if (!had_saved_path && wxFileName::FileExists(local_ender_head())) {
+            // Optional private local model only. Never mark physical confirmation.
+            try { load_head(local_ender_head(), true); }
+            catch (const std::exception &) {
+                m_info->SetLabel(t("Não foi possível abrir a cabeça Ender local. Volta a importá-la."));
             }
         }
     }

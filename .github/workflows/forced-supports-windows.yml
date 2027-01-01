@@ -14,6 +14,8 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
       - uses: actions/checkout@v4
+      - name: Verify native menu routing and local head source gates
+        run: python tools/nonplanar_preview/test_head_menu_route_source.py
       - name: Native standalone flow and ordered-region mathematical regressions
         shell: cmd
         run: |
@@ -55,6 +57,13 @@ jobs:
           cmake -S . -B C:/b -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH=C:/psdeps/usr/local -DSLIC3R_BUILD_TESTS=OFF -DCMAKE_CONFIGURATION_TYPES=Release
           if ($LASTEXITCODE) { exit 1 }
           cmake --build C:/b --config Release --parallel 3
+      - name: Reproduce swallowed menu and exercise corrected wxWidgets modal route
+        timeout-minutes: 3
+        run: |
+          cmake --build C:/b --config Release --target nonplanar_head_menu_route_test --parallel 2
+          if ($LASTEXITCODE) { exit 1 }
+          & C:/b/src/slic3r/Release/nonplanar_head_menu_route_test.exe
+          if ($LASTEXITCODE) { exit 1 }
       - name: Assemble isolated portable build
         id: portable
         run: |
@@ -97,7 +106,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && steps.portable.outcome == 'success'
         with:
-          name: EXPERIMENTAL-PrusaSlicer-Unified-Nonplanar-Flow-Windows-x64-NOT-VALIDATED-FOR-PRINTING
+          name: EXPERIMENTAL-PrusaSlicer-Unified-Nonplanar-Flow-HeadMenuFix-Windows-x64-NOT-VALIDATED-FOR-PRINTING
           path: portable/
           retention-days: 1
       - uses: actions/upload-artifact@v4
