@@ -102,6 +102,8 @@ extrusion_multiplier = 1
 retract_restart_extra = 0
 nonplanar_z_fuzzy_enabled = 0
 nonplanar_max_drop = 0.08
+nonplanar_min_height = 0.08
+nonplanar_max_slope = 15
 '''
 cases=[]
 for flat in (False,True):
@@ -119,14 +121,24 @@ for flat in (False,True):
             diag=' | '.join(line for line in text.splitlines() if line.startswith('; NONPLANAR'))
             length=sum(math.hypot(b[0]-a[0],b[1]-a[1]) for a,b,e in trace)
             variable=sum(math.hypot(b[0]-a[0],b[1]-a[1]) for a,b,e in trace if abs(b[2]-a[2])>1e-8)
-            results[enabled]=(intervals(trace),length,variable,sum(e for a,b,e in trace),diag)
+            results[enabled]=(intervals(trace),length,variable,sum(e for a,b,e in trace),diag,trace)
             print(label,'top_xy_mm',length,'variable_Z_mm',variable,'E',results[enabled][3],diag,flush=True)
         if args.baseline_only:continue
         base,after=results[0],results[1]
         assert base[0]==after[0],('changed XY infill intervals',stl.stem,angle)
         assert abs(base[1]-after[1])<.005*base[1] and after[3]<=base[3]+.001
-        if flat:assert after[2]==0 and 'NONPLANAR_REGION certified' not in after[4]
-        else:cases.append(after[2])
+        if flat or angle==0:
+            # Known strict fallback: exact baseline top geometry and E, not
+            # merely absence of a success marker.
+            assert after[2]==0 and 'NONPLANAR_REGION certified' not in after[4],(stl.stem,angle,'unexpected variable Z')
+            assert base[5]==after[5],(stl.stem,angle,'fallback changed planar trace')
+        else:
+            assert after[2]>=50.,('meaningful native valley90 coverage',after[2])
+            assert 'NONPLANAR_REGION certified' in after[4], 'no native region certificate'
+            assert 0<after[3]<base[3], 'physical thinner region did not reduce E'
+            for a,b,e in after[5]:
+                assert 3.92-1e-6<=a[2]<=4.000001 and 3.92-1e-6<=b[2]<=4.000001 and e>0
+            cases.append(after[2])
 if not args.baseline_only:
-    assert max(cases)>0,'No actual varying-Z region could be certified; do not claim native integration success'
+    assert max(cases)>=50.,'No actual varying-Z region could be certified; do not claim native integration success'
 print('Native regression complete; no G-code is authorized for printing.')

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Synthetic controls for a retained diagnostic slicer binary. NEVER PRINT outputs."""
 import argparse,pathlib,re,subprocess,tempfile,math
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('slicer');p.add_argument('diagnostics');p.add_argument('--expect-clamp',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('slicer');p.add_argument('diagnostics');p.add_argument('--expect-clamp',action='store_true');p.add_argument('--expect-planar',action='store_true');a=p.parse_args()
+assert not (a.expect_clamp and a.expect_planar)
 d=pathlib.Path(a.diagnostics);d.mkdir(parents=True,exist_ok=True)
 config='''layer_height = 0.2
 first_layer_height = 0.2
@@ -129,4 +130,8 @@ with tempfile.TemporaryDirectory() as td:
    assert min(zs)<4.;print(case,'Z range',min(zs),max(zs),flush=True)
 if a.expect_clamp:
  assert sum(v[1] for v in results.values())>0,'T fixtures did not exercise a partially clamped path; inspect diagnostics rather than claiming success'
+if a.expect_planar:
+ assert all(v[0]==0 and v[1]==0 for v in results.values()),'Old sequential T fixture must remain fully planar under strict collision checks'
+ assert all('head_current_layer_clamp_no_relief' in results[k][2] for k in ('T-0-1','T-1-1')),'Known no-relief collision diagnostic missing'
+ print('Known T sequential no-relief negative regression passed; not a positive clamp result.')
 print('Partial-obstruction synthetic diagnostics complete; never print these G-code files.')

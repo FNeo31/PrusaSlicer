@@ -168,6 +168,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "retract_lift_above",
         "retract_lift_below",
         "nonplanar_top_enabled",
+        "nonplanar_region_order_enabled",
         "nonplanar_z_fuzzy_enabled",
         "nonplanar_z_fuzzy_inherit",
         "nonplanar_z_fuzzy_height",
