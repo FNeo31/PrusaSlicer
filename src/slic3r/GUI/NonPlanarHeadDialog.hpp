@@ -14,6 +14,8 @@
 #include <wx/dcbuffer.h>
 #include <wx/dialog.h>
 #include <wx/filedlg.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
 #include <wx/panel.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -184,6 +186,31 @@ class NonPlanarHeadDialog final : public wxDialog {
         m_preview->Refresh();
     }
 
+    static wxString local_ender_head()
+    {
+        wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
+        wxFileName mesh(exe.GetPath(), t("Ender_FN_Head_Simplificada.stl"));
+        mesh.AppendDir(t("heads"));
+        return mesh.GetFullPath();
+    }
+
+    void use_local_ender_head()
+    {
+        const wxString path = local_ender_head();
+        if (!wxFileName::FileExists(path)) {
+            wxMessageBox(t("O ficheiro privado da cabeça não está na pasta heads junto ao executável.\n"
+                           "Seleciona o STL simplificado Ender_FN_Head_Simplificada.stl (ou o STEP original)."),
+                         t("Cabeça Ender simplificada"), wxOK | wxICON_INFORMATION, this);
+            browse();
+            return;
+        }
+        try {
+            load_head(path, true); // Same importer, same validation, confirmation stays unchecked.
+        } catch (const std::exception &e) {
+            wxMessageBox(t("O modelo não foi importado.\n") + from_u8(e.what()), t("Importação da cabeça"), wxOK | wxICON_ERROR, this);
+        }
+    }
+
     void browse()
     {
         wxFileDialog picker(this, t("Importar modelo da cabeça"), "", "",
@@ -207,7 +234,8 @@ class NonPlanarHeadDialog final : public wxDialog {
         auto envelope=GCode::NonPlanar::head_from_mesh(m_full_triangles,{nozzle.x(),nozzle.y(),nozzle.z()},dia,clearance,m_mesh_padding);
         if(!envelope){wxMessageBox(t("A envolvente não foi validada. A ponta tem de estar no ponto mais baixo do modelo e +Z para cima."),t("Envolvente"),wxOK|wxICON_WARNING,this);return;}
         m_preview_bands=envelope->bands;
-        m_info->SetLabel(m_info->GetLabel()+wxString::Format("\nEnvolvente: %zu bandas; folga adicional %.3f mm",m_preview_bands.size(),clearance));
+        m_info->SetLabel(m_info->GetLabel()+wxString::Format("\nEnvolvente: %zu bandas; folga adicional %.3f mm",m_preview_bands.size(),clearance) +
+            t("\nRetângulos verdes: limites externos. Cálculo usa perfis direcionais da geometria."));
         m_preview->Refresh();
     }
 
@@ -246,7 +274,7 @@ class NonPlanarHeadDialog final : public wxDialog {
 public:
     const std::string &verified_envelope() const { return m_saved_envelope; }
     NonPlanarHeadDialog(wxWindow *parent, AppConfig &config, const std::string &printer)
-        : wxDialog(parent, wxID_ANY, t("Cabeça e bico — importação e validação"),
+        : wxDialog(parent, wxID_ANY, t("Acabamento não planar — cabeça e bico"),
                    wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
           m_config(config), m_section(section_for(printer))
     {
@@ -276,6 +304,9 @@ public:
         auto *import = new wxButton(this, wxID_ANY, t("Importar STEP / STL..."));
         auto *remove = new wxButton(this, wxID_ANY, t("Retirar modelo"));
         buttons->Add(import, 0, wxRIGHT, 6);
+        auto *ender = new wxButton(this, wxID_ANY, t("Cabeça Ender simplificada..."));
+        buttons->Add(ender, 0, wxRIGHT, 6);
+        ender->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { use_local_ender_head(); });
         buttons->Add(remove,0,wxRIGHT,6);
         auto *verify = new wxButton(this,wxID_ANY,t("Verificar envolvente"));
         buttons->Add(verify);
@@ -296,8 +327,8 @@ public:
         auto *note = new wxStaticText(this, wxID_ANY,
             t("Cruz laranja: ponta do bico no referencial original. STEP/STL em mm; Z para cima.\n"
               "Importa a cabeça com a ponta em (0,0,0) e a orientação X/Y/Z real.\n"
-              "Nesta edição, a cabeça é importada e a envolvente validada para diagnóstico. "
-              "Z Contouring, Fuzzy Z e camadas curvas ainda não estão disponíveis. Não modifica G-code."));
+              "Depois de guardar, ativa Z contouring em Definições de impressão > Camadas e perímetros. "
+              "Trajetórias não confirmadas permanecem planas. O modo é experimental; revê a pré-visualização."));
         root->Add(note, 0, wxEXPAND | wxALL, 10);
         auto *save_button = new wxButton(this, wxID_OK, t("Guardar"));
         auto *cancel = new wxButton(this, wxID_CANCEL, t("Cancelar"));
@@ -321,11 +352,19 @@ public:
         SetSizerAndFit(root);
         SetMinSize(GetSize());
         CentreOnParent();
-        m_path = from_u8(m_config.get(m_section, "mesh"));
+        std::string saved_path;
+        const bool had_saved_path = m_config.get(m_section, "mesh", saved_path);
+        m_path = from_u8(saved_path);
         if (!m_path.empty()) {
             try { load_head(m_path); }
             catch (const std::exception &) {
                 m_info->SetLabel(t("O modelo guardado não está acessível. Volta a importá-lo."));
+            }
+        } else if (!had_saved_path && wxFileName::FileExists(local_ender_head())) {
+            // Optional private local model only. Never mark physical confirmation.
+            try { load_head(local_ender_head(), true); }
+            catch (const std::exception &) {
+                m_info->SetLabel(t("Não foi possível abrir a cabeça Ender local. Volta a importá-la."));
             }
         }
     }

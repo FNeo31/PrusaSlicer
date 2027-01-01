@@ -102,13 +102,14 @@ struct PrintObjectInstance
     bool operator!=(const PrintObjectInstance &other) const { return !(*this == other); }
 };
 
+namespace NonPlanar { class NativeState; }
 } // namespace GCode
 
 class GCodeGenerator {
 
 public:
     GCodeGenerator(const Print* print = nullptr); // The default value is only used in unit tests.
-    ~GCodeGenerator() = default;
+    ~GCodeGenerator();
 
     // throws std::runtime_exception on error,
     // throws CanceledException through print->throw_if_canceled().
@@ -308,6 +309,7 @@ private:
         const InstanceToPrint &print_instance
     );
 
+    std::optional<std::string> try_extrude_ordered_region(const InfillRange &range, std::string_view comment);
     std::string extrude_infill_ranges(
         const std::vector<InfillRange> &infill_ranges,
         const std::string &commment
@@ -452,6 +454,7 @@ private:
     std::unique_ptr<SpiralVase>         m_spiral_vase;
     std::unique_ptr<GCodeFindReplace>   m_find_replace;
     std::unique_ptr<PressureEqualizer>  m_pressure_equalizer;
+    std::unique_ptr<GCode::NonPlanar::NativeState> m_nonplanar_top;
     std::unique_ptr<GCode::WipeTowerIntegration> m_wipe_tower;
 
     // Current fan speed set by dynamic fan speed control.
@@ -492,7 +495,7 @@ private:
         bool emit_bridge_fan_end   = true;
     };
 
-    std::string                         _extrude(const ExtrusionAttributes &attribs, const Geometry::ArcWelder::Path &path, std::string_view description, double speed, const EmitModifiers &emit_modifiers = EmitModifiers());
+    std::string                         _extrude(const ExtrusionAttributes &attribs, const Geometry::ArcWelder::Path &path, std::string_view description, double speed, const EmitModifiers &emit_modifiers = EmitModifiers(), bool certified_region = false);
 
     void                                print_machine_envelope(GCodeOutputStream &file, const Print &print);
     std::string                         _process_start_gcode(const Print &print, unsigned int current_extruder_id);

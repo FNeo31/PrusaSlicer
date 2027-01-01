@@ -26,6 +26,7 @@ for ext in ('step','stl'):
     data=check(fixtures/f'nonplanar_head_origin.{ext}')
     assert data['valid'] and not data['physical_confirmed'] and data['tip']==[0,0,0] and data['units']=='mm'
     assert data['step']==(ext=='step') and data['bands']>1 and data['triangles']>0
+    assert data['profile_format']=='NP3' and data['directional_axes']==32 and data['directional_bands']==data['bands']
     assert abs(data['mesh_padding']-(.02 if ext=='step' else 0.))<1e-8
     for observed,expected in zip(data['source_min']+data['source_max'],[-1,-5,0,7,1,6]):assert abs(observed-expected)<.005,data
     assert data['envelope_min'][2]==0 and data['envelope_max'][2]>=(6.0199 if ext=='step' else 5.9999),data

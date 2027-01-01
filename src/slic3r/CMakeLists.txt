@@ -506,3 +506,12 @@ endif ()
 
 # Add a definition so that we can tell we are compiling slic3r.
 target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+
+# Lightweight real wxWidgets routing regression; only built explicitly by the
+# Windows experimental CI, never installed or included in the portable app.
+if (MSVC)
+    add_executable(nonplanar_head_menu_route_test EXCLUDE_FROM_ALL
+        ${TOP_LEVEL_PROJECT_DIR}/tools/nonplanar_preview/test_head_menu_route.cpp)
+    target_include_directories(nonplanar_head_menu_route_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/GUI)
+    target_link_libraries(nonplanar_head_menu_route_test PRIVATE ${wxWidgets_LIBRARIES} NanoSVG::nanosvg NanoSVG::nanosvgrast Setupapi.lib)
+endif ()
