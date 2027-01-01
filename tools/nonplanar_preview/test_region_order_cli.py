@@ -5,7 +5,7 @@ Baseline-only can run against the retained old diagnostic binary without rebuild
 """
 import argparse, pathlib, re, subprocess, math
 p=argparse.ArgumentParser(description=__doc__)
-p.add_argument('slicer');p.add_argument('diagnostics');p.add_argument('--baseline-only',action='store_true');args=p.parse_args()
+p.add_argument('slicer');p.add_argument('diagnostics');p.add_argument('--baseline-only',action='store_true');p.add_argument('--flow-repeat',action='store_true');args=p.parse_args()
 out=pathlib.Path(args.diagnostics);out.mkdir(parents=True,exist_ok=True)
 root=pathlib.Path(__file__).resolve().parents[2]
 head=(root/'tests/data/nonplanar_synthetic_probe.np3').read_text().strip()
@@ -123,6 +123,27 @@ for flat in (False,True):
             variable=sum(math.hypot(b[0]-a[0],b[1]-a[1]) for a,b,e in trace if abs(b[2]-a[2])>1e-8)
             results[enabled]=(intervals(trace),length,variable,sum(e for a,b,e in trace),diag,trace)
             print(label,'top_xy_mm',length,'variable_Z_mm',variable,'E',results[enabled][3],diag,flush=True)
+            if enabled and args.flow_repeat:
+                flow_ini=out/f'{label}-flow.ini';flow_gcode=out/f'{label}-flow-DO-NOT-PRINT.gcode'
+                flow_ini.write_text(ini.read_text()+'top_flow_texture = 1\ntop_flow_texture_intensity = 8%\ntop_flow_texture_spacing = 2\nmax_volumetric_extrusion_rate_slope_positive = 0\nmax_volumetric_extrusion_rate_slope_negative = 0\n')
+                run=subprocess.run([args.slicer,'--export-gcode','--load',str(flow_ini),'--output',str(flow_gcode),str(stl)],capture_output=True,text=True)
+                assert run.returncode==0 and flow_gcode.exists(),run.stdout+run.stderr
+                flow_text=flow_gcode.read_text(errors='replace');flow_trace=top_trace(flow_gcode)
+                assert [(a,b) for a,b,e in trace]==[(a,b) for a,b,e in flow_trace],('flow altered XY/Z',label)
+                assert abs(sum(e for _,_,e in trace)-sum(e for _,_,e in flow_trace))<.000011,('flow net E changed',label)
+                markers=[l for l in flow_text.splitlines() if l.startswith('; NONPLANAR_REGION_FLOW') or l.startswith('; NONPLANAR_LINE_FLOW')]
+                n=sum(int(re.search(r'modified_segments=(\d+)',l)[1]) for l in markers)
+                changed=0
+                for (a,b,base),(_,_,f) in zip(trace,flow_trace):
+                    if abs(base-f)>1e-7:changed+=1
+                    assert f>0 and abs(f-base)<=.08*base+.000011,('flow bound',base,f)
+                assert n==changed,('flow counter mismatch',n,changed)
+                if n==0:
+                    assert trace==flow_trace,('zero-capacity fallback altered E',label)
+                    def motions(src):return [l.split(';',1)[0].strip() for l in src.splitlines() if re.match(r'^G(?:0|1|92)\b',l)]
+                    assert motions(text)==motions(flow_text),('zero-capacity fallback altered travel/F/E',label)
+                if 'NONPLANAR_REGION certified' in diag: assert markers,('missing region flow diagnostics',label)
+                print(label,'combined texture changed segments',n,'of',len(trace),' | '.join(markers),flush=True)
         if args.baseline_only:continue
         base,after=results[0],results[1]
         assert base[0]==after[0],('changed XY infill intervals',stl.stem,angle)
