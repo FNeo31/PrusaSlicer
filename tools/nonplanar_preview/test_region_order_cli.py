@@ -119,7 +119,15 @@ for flat in (False,True):
             diag=' | '.join(line for line in text.splitlines() if line.startswith('; NONPLANAR'))
             length=sum(math.hypot(b[0]-a[0],b[1]-a[1]) for a,b,e in trace)
             variable=sum(math.hypot(b[0]-a[0],b[1]-a[1]) for a,b,e in trace if abs(b[2]-a[2])>1e-8)
-            results[enabled]=(intervals(trace),length,variable,sum(e for a,b,e in trace),diag)
+            if args.baseline_only:
+                try:
+                    tracks=intervals(trace);runs=[b-a for row in tracks.values() for a,b in row]
+                    print(label,'actual axis tracks',len(tracks),'continuous intervals',len(runs),'long >=2mm',sum(x>=2 for x in runs),'length range',min(runs),max(runs),flush=True)
+                except AssertionError as ex:
+                    print(label,'axis/family eligibility rejected',ex,flush=True)
+                    tracks={}
+            else:tracks=intervals(trace)
+            results[enabled]=(tracks,length,variable,sum(e for a,b,e in trace),diag)
             print(label,'top_xy_mm',length,'variable_Z_mm',variable,'E',results[enabled][3],diag,flush=True)
         if args.baseline_only:continue
         base,after=results[0],results[1]
