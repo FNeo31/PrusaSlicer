@@ -3812,7 +3812,7 @@ std::string GCodeGenerator::_extrude(
     if(texture_requested&&nonplanar_path&&!certified_region&&m_nonplanar_top){
         using namespace GCode::NonPlanar;
         const double conversion=m_writer.extruder()->e_per_mm3();
-        const double floor=std::max(m_nonplanar_top->certified_floor_z(),this->m_last_layer_z-path_attr.height);
+        const double floor=std::max(m_nonplanar_top->certified_floor_z(),double(this->m_last_layer_z)-double(path_attr.height));
         std::vector<RegionFlowSample> samples;std::vector<double> full_e;
         bool verified=std::isfinite(conversion)&&conversion>0.&&
             std::abs(m_config.extrusion_multiplier.get_at(flow_texture_extruder)-1.)<=1e-6;
