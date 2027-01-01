@@ -1806,6 +1806,34 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.8));
 
+    def = this->add("top_flow_texture", coBool);
+    def->label = L("Top flow texture (experimental)");
+    def->category = L("Fuzzy Skin");
+    def->tooltip = L("Texture exposed top infill by varying extrusion along the existing flat path, without changing Z. "
+                     "Does not modify walls, bridges, ironing, arc moves or the first layer. Actual texture depends on printer and material.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("top_flow_texture_intensity", coPercent);
+    def->label = L("Top flow variation");
+    def->category = L("Fuzzy Skin");
+    def->tooltip = L("Maximum positive or negative extrusion variation around the nominal flow. Total extrusion is preserved.");
+    def->sidetext = L("%");
+    def->min = 0;
+    def->max = 15;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(8));
+
+    def = this->add("top_flow_texture_spacing", coFloat);
+    def->label = L("Top flow texture wavelength");
+    def->category = L("Fuzzy Skin");
+    def->tooltip = L("Requested spacing between texture peaks. The actual wavelength will be at least four times the larger of nozzle diameter and bead width.");
+    def->sidetext = L("mm");
+    def->min = 1;
+    def->max = 8;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
     def = this->add("gap_fill_enabled", coBool);
     def->label = L("Fill gaps");
     def->category = L("Layers and Perimeters");
