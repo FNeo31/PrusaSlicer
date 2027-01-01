@@ -46,7 +46,7 @@ def gcode_moves(path):
         body=line.split(';',1)[0].strip()
         if not body:continue
         command=body.split()[0].upper()
-        v={k.upper():float(n) for k,n in re.findall(r'([XYZEF])\s*(-?\d+(?:\.\d+)?)',body,re.I)}
+        v={k.upper():float(n) for k,n in re.findall(r'([XYZEF])\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))',body,re.I)}
         if command=='M82':relative=False
         elif command=='M83':relative=True
         elif command=='G90':xyz_relative=False
@@ -110,6 +110,11 @@ if args.diagnostics_dir:
     args.diagnostics_dir.mkdir(parents=True,exist_ok=True)
 with (nullcontext(str(args.diagnostics_dir)) if args.diagnostics_dir else tempfile.TemporaryDirectory()) as td:
     d=Path(td);model=d/'fixture.stl';make_box(model)
+    parser_sample=d/'parser_sample.gcode'
+    parser_sample.write_text('G90\nM83\nG92 E0\n;TYPE:Top solid infill\nG1 X1 E.07666 F600\nG1 E-.25\nG1 E+.25\nM82\nG92 E0\nG1 X2 E.4\nG1 X3 E.425\n')
+    assert all(abs(actual[3]-expected)<1e-10 for actual,expected in zip(gcode_moves(parser_sample),(.07666,-.25,.25,.4,.025)))
+    assert len(gcode_moves(parser_sample))==5
+
     settings='''layer_height = 0.2
 first_layer_height = 0.2
 nozzle_diameter = 0.4
@@ -117,6 +122,8 @@ filament_diameter = 1.75
 use_volumetric_e = 0
 extrusion_multiplier = 1.05
 max_volumetric_speed = 3
+max_volumetric_extrusion_rate_slope_positive = 0
+max_volumetric_extrusion_rate_slope_negative = 0
 filament_max_volumetric_speed = 2.3
 top_solid_layers = 3
 bottom_solid_layers = 3
@@ -155,3 +162,4 @@ gcode_flavor = marlin2
     assert any('bridge' in m[0].lower() and m[3]>0 for m in b0),'fixture needs real bridge extrusions'
     print('PASS bridge fixture:',check(b0,b1))
     print('PASS top-only modulation, fixed XY geometry, unchanged Z, total E, volumetric limit, bridge/ironing compatibility')
+

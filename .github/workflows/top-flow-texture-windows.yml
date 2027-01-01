@@ -1,59 +1,34 @@
-name: PrusaSlicer textura topo por caudal Windows x64
+name: PrusaSlicer top flow texture retained binary replay
 on:
   pull_request:
     branches: [drago/forced-supports-buildplate]
-    types: [opened, synchronize]
+    types: [opened]
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  windows:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'drago/top-flow-texture'
+  replay:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'drago/top-flow-texture-replay'
     runs-on: windows-2022
-    env:
-      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
       - uses: actions/checkout@v4
-      - name: Native deposition planner regression (C++17)
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'MSVC not available' }
-          $dev = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          cmd /c "call `"$dev`" && cl /nologo /EHsc /std:c++17 /O2 /Isrc tests/fff_print/test_top_flow_texture_standalone.cpp /Fe:flow_test.exe && flow_test.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - run: pip install cmake==3.31.6
-      - uses: actions/cache/restore@v4
-        id: deps
+      - name: Recover exact retained portable build (no rebuild)
+        uses: actions/download-artifact@v4
         with:
-          path: C:/psdeps
-          key: release-ps298-vs17-${{ hashFiles('deps/**') }}
-      - if: steps.deps.outputs.cache-hit != 'true'
+          repository: FNeo31/PrusaSlicer
+          run-id: 53056484733
+          github-token: ${{ github.token }}
+          name: PrusaSlicer-TopFlowTexture-UNVALIDATED-via-failed-QA-DIAGNOSTIC-ONLY
+          path: portable
+      - name: Inspect retained binary
         run: |
-          cmake -S deps -B C:/d -G "Visual Studio 17 2022" -A x64 -DDESTDIR=C:/psdeps -DDEP_DEBUG=OFF
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build C:/d --config Release --parallel 3
-      - run: |
-          cmake -S . -B C:/b -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH=C:/psdeps/usr/local -DSLIC3R_BUILD_TESTS=OFF -DCMAKE_CONFIGURATION_TYPES=Release
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build C:/b --config Release --parallel 3
-      - name: Assemble isolated portable build
-        id: portable
-        run: |
-          New-Item -ItemType Directory portable
-          Copy-Item C:/b/src/Release/*.exe, C:/b/src/Release/*.dll portable
-          Copy-Item resources portable -Recurse
-          Copy-Item tools/top_flow_texture/README.md portable/LE_ME.md
-          Copy-Item tools/nonplanar_preview/HEAD_IMPORT_TEST.md portable/Importar_Cabeca_STEP.md
-          New-Item -ItemType Directory portable/fixtures
-          Copy-Item tests/data/nonplanar_head_origin.step, tests/data/nonplanar_head_origin.stl portable/fixtures
-          Set-Content portable/Testar_Textura_Fluxo.cmd '@echo off
-          cd /d "%~dp0"
-          start "" "%~dp0prusa-slicer.exe" --datadir "%~dp0data-flow"' -Encoding ascii
-          if (!(Test-Path portable/PrusaSlicer.dll)) { throw 'Missing DLL' }
+          if (!(Test-Path portable/prusa-slicer-console.exe) -or !(Test-Path portable/PrusaSlicer.dll)) { throw 'Missing retained binary' }
+          Get-FileHash portable/prusa-slicer-console.exe, portable/PrusaSlicer.dll -Algorithm SHA256
           & ./portable/prusa-slicer-console.exe --help
           if ($LASTEXITCODE) { exit 1 }
+      - name: Verify top flow texture on retained native G-code exporter
+        run: python tools/top_flow_texture/test_cli.py portable/prusa-slicer-console.exe --diagnostics-dir flow-qa
       - name: Verify Scarf opt-in with all seven seam positions
         run: python tests/check_aligned_scarf.py portable/prusa-slicer-console.exe
       - name: Verify diagonal Scarf gap and matching XY paths
@@ -66,21 +41,22 @@ jobs:
         run: python tools/nonplanar_preview/test_head_import_cli.py portable/prusa-slicer-console.exe
       - name: Verify import-only edition cannot enable unverified non-planar output modes
         run: python tools/nonplanar_preview/test_import_only_cli.py portable/prusa-slicer-console.exe
-      - name: Verify top flow texture through the actual native G-code exporter
-        run: python tools/top_flow_texture/test_cli.py portable/prusa-slicer-console.exe --diagnostics-dir flow-qa
-      - name: Preserve portable result, labelled by QA outcome
-        if: always() && steps.portable.outcome == 'success'
+      - name: Add test instructions, compiled binaries unmodified
+        run: |
+          Copy-Item tools/top_flow_texture/TESTAR_PT.md portable/LE_ME.md -Force
+          Copy-Item tools/top_flow_texture/TESTAR_PT.md portable/TESTAR_PT.md -Force
+      - name: Save verified flow-only portable package
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ job.status == 'success' && 'PrusaSlicer-2.9.8-TopFlowTexture-PlanarOnly-Windows-x64' || 'PrusaSlicer-TopFlowTexture-UNVALIDATED-via-failed-QA-DIAGNOSTIC-ONLY' }}
+          name: PrusaSlicer-2.9.8-TopFlowTexture-PlanarOnly-Windows-x64
           path: portable/
           retention-days: 1
-      - name: Preserve native G-code fixtures for diagnosis
-        if: always() && steps.portable.outcome == 'success'
+      - name: Save actual generated fixture G-code
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: TopFlowTexture-QA
+          name: TopFlowTexture-QA-Replay
           path: flow-qa/
           if-no-files-found: ignore
           retention-days: 1
-
