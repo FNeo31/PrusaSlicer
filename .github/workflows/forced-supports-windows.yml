@@ -1,4 +1,4 @@
-name: Unified PrusaSlicer nonplanar and flow texture experimental Windows x64
+name: Head menu fix retained-binary strict flow replay (no compilation)
 on:
   pull_request:
     branches: [drago/forced-supports-buildplate]
@@ -7,112 +7,37 @@ permissions:
   contents: read
   actions: read
 jobs:
-  windows:
-    if: github.head_ref == 'drago/unified-nonplanar-flow-candidate'
+  replay:
+    if: github.head_ref == 'drago/head-menu-flow-replay'
     runs-on: windows-2022
-    env:
-      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
       - uses: actions/checkout@v4
-      - name: Verify native menu routing and local head source gates
-        run: python tools/nonplanar_preview/test_head_menu_route_source.py
-      - name: Native standalone flow and ordered-region mathematical regressions
-        shell: cmd
+      - name: Fetch and verify exact retained Windows binary and observed QA
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
-          if not defined VSROOT exit /b 1
-          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
-          if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /EHsc /O2 /Isrc /Fe:standalone-flow.exe tests\fff_print\test_top_flow_texture_standalone.cpp
-          if errorlevel 1 exit /b 1
-          standalone-flow.exe
-          if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /EHsc /O2 /Isrc /Fe:region-order-test.exe tools\nonplanar_preview\test_region_order.cpp
-          if errorlevel 1 exit /b 1
-          region-order-test.exe tests\data\nonplanar_synthetic_probe.np3
-          if errorlevel 1 exit /b 1
-          cl /nologo /std:c++20 /EHsc /O2 /Isrc /Fe:actual-flow.exe tools\nonplanar_preview\test_region_flow_actual.cpp
-          if errorlevel 1 exit /b 1
-          actual-flow.exe tests\data\nonplanar_synthetic_probe.np3 tests\data\region_actual0.txt
-          if errorlevel 1 exit /b 1
-          actual-flow.exe tests\data\nonplanar_synthetic_probe.np3 tests\data\region_actual90.txt
-          if errorlevel 1 exit /b 1
-      - run: pip install cmake==3.31.6
-      - uses: actions/cache/restore@v4
-        id: deps
-        with:
-          path: C:/psdeps
-          key: release-ps298-vs17-${{ hashFiles('deps/**') }}
-      - if: steps.deps.outputs.cache-hit != 'true'
-        run: |
-          cmake -S deps -B C:/d -G "Visual Studio 17 2022" -A x64 -DDESTDIR=C:/psdeps -DDEP_DEBUG=OFF
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build C:/d --config Release --parallel 3
-      - uses: actions/cache/save@v4
-        if: steps.deps.outputs.cache-hit != 'true'
-        with:
-          path: C:/psdeps
-          key: ${{ steps.deps.outputs.cache-primary-key }}
-      - run: |
-          cmake -S . -B C:/b -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH=C:/psdeps/usr/local -DSLIC3R_BUILD_TESTS=OFF -DCMAKE_CONFIGURATION_TYPES=Release
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build C:/b --config Release --parallel 3
-      - name: Reproduce swallowed menu and exercise corrected wxWidgets modal route
-        timeout-minutes: 3
-        run: |
-          cmake --build C:/b --config Release --target nonplanar_head_menu_route_test --parallel 2
-          if ($LASTEXITCODE) { exit 1 }
-          & C:/b/src/slic3r/Release/nonplanar_head_menu_route_test.exe
-          if ($LASTEXITCODE) { exit 1 }
-      - name: Assemble isolated portable build
-        id: portable
-        run: |
-          New-Item -ItemType Directory portable
-          Copy-Item C:/b/src/Release/*.exe, C:/b/src/Release/*.dll portable
-          Copy-Item resources portable -Recurse
-          Copy-Item tools/nonplanar_preview/TESTAR_NO_PRUSASLICER.md portable/LE_ME.md
-          Copy-Item tools/nonplanar_preview/HEAD_IMPORT_TEST.md portable/Importar_Cabeca_STEP.md
-          Copy-Item tools/nonplanar_preview/REGION_FLOW_STATUS.md portable/Estado_Textura_Fluxo.md
-          Set-Content portable/Testar_Nao_Planar.cmd '@echo off
-          cd /d "%~dp0"
-          start "" "%~dp0prusa-slicer.exe" --datadir "%~dp0data-nao-planar"' -Encoding ascii
-          if (!(Test-Path portable/PrusaSlicer.dll)) { throw 'Missing DLL' }
-          & ./portable/prusa-slicer-console.exe --help
-          if ($LASTEXITCODE) { exit 1 }
-      - name: Verify Scarf opt-in with all seven seam positions
-        run: python tests/check_aligned_scarf.py portable/prusa-slicer-console.exe
-      - name: Verify diagonal Scarf gap and matching XY paths
-        run: python tests/check_scarf_diagonal_gap.py portable/prusa-slicer-console.exe
-      - name: Verify concave corners on rounded profiles and bundled Benchy
-        run: python tests/check_concave_seams.py portable/prusa-slicer-console.exe resources/shapes/3DBenchy.stl
-      - name: Verify forced supports from build plate only
-        run: python tests/check_forced_supports.py portable/prusa-slicer-console.exe
-      - name: Verify native STEP and STL head import with original nozzle coordinates
-        run: python tools/nonplanar_preview/test_head_import_cli.py portable/prusa-slicer-console.exe
-      - name: Verify narrow capsule controls and exact original XY endpoints
-        run: python tools/nonplanar_preview/test_fuzzy_controls_integrated.py portable/prusa-slicer-console.exe synthetic-diagnostics/controls
-      - name: Verify mirrored T-shaped fallback remains conservative
-        if: always() && steps.portable.outcome == 'success'
-        run: python tools/nonplanar_preview/test_fuzzy_clamp_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/clamp --expect-planar
-      - name: Compare generic measured-cone probe NP1 and NP3
-        if: always() && steps.portable.outcome == 'success'
-        run: python tools/nonplanar_preview/test_fuzzy_measured_probe_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/probe-new
-      - name: Verify native valley region geometry and combined flow without changing XY/Z
-        if: always() && steps.portable.outcome == 'success'
-        run: python tools/nonplanar_preview/test_region_order_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/regions --flow-repeat
-      - name: Verify planar top-flow absolute and relative E plus bridge ironing and pressure equalizer
-        if: always() && steps.portable.outcome == 'success'
-        run: python tools/top_flow_texture/test_cli.py portable/prusa-slicer-console.exe --diagnostics-dir synthetic-diagnostics/flow
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
+          Invoke-WebRequest "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18423989052/zip" -Headers $headers -OutFile retained-portable.zip
+          if ((Get-FileHash retained-portable.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9497d4a9c4cec04bef57ac2716a650add07ff037c245661faee5da0b495ede18') { throw 'Retained binary archive digest mismatch' }
+          Invoke-WebRequest "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/18424009099/zip" -Headers $headers -OutFile observed-qa.zip
+          if ((Get-FileHash observed-qa.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '53282185c971f946682cef22c26d8840bd553918ca2cf49a2f6c039a23c501a4') { throw 'Retained QA archive digest mismatch' }
+          Expand-Archive retained-portable.zip portable
+          Expand-Archive observed-qa.zip observed-qa
+          if (!(Test-Path portable/prusa-slicer-console.exe)) { throw 'Missing retained console binary' }
+      - name: Independently verify original failure is exact whole-path permutation only
+        run: python tools/top_flow_texture/test_observed_bridge_permutation.py observed-qa
+      - name: Replay all planar flow, ironing, pressure and both bridge fixtures without relaxing any strict comparisons
+        run: python tools/top_flow_texture/test_cli_deterministic_bridge.py portable/prusa-slicer-console.exe --diagnostics-dir deterministic-qa --threads 1
       - uses: actions/upload-artifact@v4
-        if: always() && steps.portable.outcome == 'success'
+        if: success()
         with:
-          name: EXPERIMENTAL-PrusaSlicer-Unified-Nonplanar-Flow-HeadMenuFix-Windows-x64-NOT-VALIDATED-FOR-PRINTING
-          path: portable/
+          name: Verified-HeadMenuFix-Retained-Portable-Diagnostic-NOT-VALIDATED-FOR-PRINTING
+          path: retained-portable.zip
           retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Unified-Nonplanar-Flow-Synthetic-QA-DO-NOT-PRINT
-          path: synthetic-diagnostics/
+          name: HeadMenuFix-Deterministic-Synthetic-QA-DO-NOT-PRINT
+          path: deterministic-qa/
           if-no-files-found: warn
           retention-days: 1
