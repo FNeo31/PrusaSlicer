@@ -1,0 +1,41 @@
+name: Preserve exact existing unified PrusaSlicer ZIP (no build)
+on:
+  pull_request:
+    branches: [drago/unified-nonplanar-flow-candidate]
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retain:
+    if: github.head_ref == 'drago/retain-unified-portable-20270101'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Recover original raw artifact ZIP and verify its original SHA-256
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained
+          file='retained/PrusaSlicer_2.9.8_Unified_Nonplanar_Flow_Windows_x64.zip'
+          curl --fail --silent --show-error --location --retry 3 --max-time 240 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/18375803559/zip" \
+            --output "$file"
+          test "$(stat -c '%s' "$file")" = '103676684'
+          printf '%s  %s\n' 'cad9d7092864f02569c1c06844c65998b74ffdeb947081b9dc07a0937dba9a38' "$file" | sha256sum --check
+          unzip -tq "$file"
+          stat --printf='Verified bytes: %s\n' "$file"
+          sha256sum "$file"
+      - name: Store byte-identical inner ZIP as retained QA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrusaSlicer-Unified-Portable-EXACT-Original-ZIP-Experimental
+          path: retained/PrusaSlicer_2.9.8_Unified_Nonplanar_Flow_Windows_x64.zip
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error
