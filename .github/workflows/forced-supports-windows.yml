@@ -1,12 +1,14 @@
-name: PrusaSlicer suporte e importação STEP Windows x64
+name: Fuzzy Z clamp and NP3 measured probe diagnostic Windows x64
 on:
-  push:
+  pull_request:
     branches: [drago/forced-supports-buildplate]
-  workflow_dispatch:
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
+    if: github.head_ref == 'drago/nonplanar-np3-head-profile-candidate'
     runs-on: windows-2022
     env:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
@@ -33,17 +35,16 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cmake --build C:/b --config Release --parallel 3
       - name: Assemble isolated portable build
+        id: portable
         run: |
           New-Item -ItemType Directory portable
           Copy-Item C:/b/src/Release/*.exe, C:/b/src/Release/*.dll portable
           Copy-Item resources portable -Recurse
-          Copy-Item tools/nonplanar_preview/HEAD_IMPORT_TEST.md portable/LE_ME.md
+          Copy-Item tools/nonplanar_preview/TESTAR_NO_PRUSASLICER.md portable/LE_ME.md
           Copy-Item tools/nonplanar_preview/HEAD_IMPORT_TEST.md portable/Importar_Cabeca_STEP.md
-          New-Item -ItemType Directory portable/fixtures
-          Copy-Item tests/data/nonplanar_head_origin.step, tests/data/nonplanar_head_origin.stl portable/fixtures
-          Set-Content portable/Testar_Cabeca.cmd '@echo off
+          Set-Content portable/Testar_Nao_Planar.cmd '@echo off
           cd /d "%~dp0"
-          start "" "%~dp0prusa-slicer.exe" --datadir "%~dp0data-cabeca"' -Encoding ascii
+          start "" "%~dp0prusa-slicer.exe" --datadir "%~dp0data-nao-planar"' -Encoding ascii
           if (!(Test-Path portable/PrusaSlicer.dll)) { throw 'Missing DLL' }
           & ./portable/prusa-slicer-console.exe --help
           if ($LASTEXITCODE) { exit 1 }
@@ -57,11 +58,37 @@ jobs:
         run: python tests/check_forced_supports.py portable/prusa-slicer-console.exe
       - name: Verify native STEP and STL head import with original nozzle coordinates
         run: python tools/nonplanar_preview/test_head_import_cli.py portable/prusa-slicer-console.exe
-      - name: Verify import-only edition cannot enable unverified non-planar output modes
-        run: python tools/nonplanar_preview/test_import_only_cli.py portable/prusa-slicer-console.exe
-      - uses: actions/upload-artifact@v4
+      - name: Verify narrow capsule controls and exact original XY endpoints
+        run: python tools/nonplanar_preview/test_fuzzy_controls_integrated.py portable/prusa-slicer-console.exe synthetic-diagnostics/controls
+      - name: Verify mirrored T-shaped partial-obstacle clamp
+        if: always() && steps.portable.outcome == 'success'
+        run: python tools/nonplanar_preview/test_fuzzy_clamp_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/clamp --expect-clamp
+      - name: Compare generic measured-cone probe NP1 and NP3
+        if: always() && steps.portable.outcome == 'success'
+        run: python tools/nonplanar_preview/test_fuzzy_measured_probe_cli.py portable/prusa-slicer-console.exe synthetic-diagnostics/probe-new
+      - name: Fetch already compiled deterministic baseline for identical probe comparison
+        if: always() && steps.portable.outcome == 'success'
+        id: baseline
+        uses: actions/download-artifact@v4
         with:
-          name: PrusaSlicer-2.9.8-STEP-ImportOnly-Suportes-Forcados-Windows-x64
+          name: DIAGNOSTIC-ONLY-PrusaSlicer-FuzzyZ-Capsule-Windows-x64-NOT-VALIDATED-FOR-PRINTING
+          run-id: 53045745021
+          repository: FNeo31/PrusaSlicer
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: portable-baseline
+      - name: Compare identical generic probe with previous deterministic binary
+        if: always() && steps.baseline.outcome == 'success'
+        run: python tools/nonplanar_preview/test_fuzzy_measured_probe_cli.py portable-baseline/prusa-slicer-console.exe synthetic-diagnostics/probe-old --legacy-only
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.portable.outcome == 'success'
+        with:
+          name: DIAGNOSTIC-ONLY-PrusaSlicer-FuzzyZ-Clamp-NP3-Windows-x64-NOT-VALIDATED-FOR-PRINTING
           path: portable/
-          retention-days: 3
-
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Synthetic-FuzzyZ-Clamp-NP3-controls-DO-NOT-PRINT
+          path: synthetic-diagnostics/
+          if-no-files-found: warn
+          retention-days: 1

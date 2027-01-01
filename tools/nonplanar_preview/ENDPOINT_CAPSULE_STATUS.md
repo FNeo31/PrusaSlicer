@@ -1,0 +1,19 @@
+# Endpoint preservation and conservative XY capsule separation
+
+Experimental candidate only, based on the actual native CLI diagnostic build/replay `27fe47125d022c0124a6b561760d3558ba085f34`. Do not print the synthetic G-code. No physical head has been certified. Curved multi-shell mode remains a separate candidate; this changes only the native top-contouring/Fuzzy Z path, not planar slicing, support, or importer.
+
+## Evidence and implementation
+
+- Replay run 53044525866 accepted 3 of 51 axial paths with a mathematical ±0.01 mm tip, 513 explicit XYZ-E moves, actual Z 3.974–4.000 mm. The prior 48 paths failed `endpoint_rounding`. A ±0.10 mm synthetic tip also accepted 3; wide ±0.18 mm accepted none in axial or diagonal. All 71 diagonal paths failed or were short, even with the point tip; a diagonal axis-aligned material box extends across the adjacent centerline by including up to 0.25 mm of additional cross-track projection from its 0.5 mm segment length.
+- `Point::new_scale` truncates float-to-integer, so unscaling and rescaling can lose 1 internal unit (0.000001 mm). `exact_plan_endpoint` checks the planned endpoint and nominal height within 1e-9 mm (1000x smaller than an internal unit), then copies the unchanged original integer Point. Any movement or invalid coordinate is rejected. Mid-path conversion and all other planner checks remain unchanged.
+- `Beads::clear` retains the 3D AABB broad phase; a narrow-phase projection computes the exact support interval of a bead's XY capsule (centerline plus radius) versus the convex swept rectangular tool footprint. The bead tangent/normal, tool sweep tangent/normal, and Cartesian axes may prove definite separation. Overlapping projections always fall back to blocked; this is conservative, not an exact intersection test. The Z check and same-contiguous-strand-only contact-tip exemption are unchanged. Add 0.002 mm radial XY rounding padding to both broad and narrow phases (two 0.001-mm coordinate quantization errors); actual material/physical tolerances still require validation. A lower tip touching the same Z plane is allowed; real positive penetration into earlier material remains blocked.
+
+## Tests performed locally
+
+- `test_native_endpoints.cpp`: 20,000,001 signed exact integer points; legacy roundtrip altered 369,696, new helper preserves every original; 5 altered/nonfinite endpoint checks reject.
+- `test_head_capsule.cpp`: true diagonal AABB false positive removed; wide tip, crossing, and positive Z penetration rejected; planar tangency and prior same-contiguous-strand semantics retained; near-boundary 0.002-mm guard checked; 100,000 constructively overlapping capsule/swept-tool witness cases retain collision possibility. This is only geometry/math verification.
+- Native header C++20 syntax check passed with the same full dependencies used to check the earlier diagnostic candidate. No linked Windows rebuild yet.
+
+## Integrated regression gate (not yet run)
+
+Recompile once on an isolated candidate after review; rerun Scarf, support, STEP/STL importer and all seven controls in `test_fuzzy_controls.py`. Require disabled to preserve ordinary planar G-code and wide physical-shaped control to reject in both diagonal and axial; require additional eligible thin-head axial paths, endpoint_rounding=0 for unchanged endpoints, and diagonal narrow path acceptance only when actual inventory clear. Compare exact first/last XY and nominal Z for each modified path against the corresponding baseline, inspect all XYZ-E segments/volume and G-code rounding; no changed path should leave a blocked/unknown state. Retain both synthetic diagnostics and binary if tests fail. The Ender nozzle is not equivalent to the point fixture; real physical confirmation required. No release, no curved shell cut, no public CAD.
