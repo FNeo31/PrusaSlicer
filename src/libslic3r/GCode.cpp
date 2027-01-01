@@ -24,6 +24,8 @@
 #include "Geometry/Circle.hpp"
 #include "libslic3r.h"
 #include "libslic3r/GCode/ExtrusionProcessor.hpp"
+#include "libslic3r/GCode/NonPlanarRegionFlow.hpp"
+#include "libslic3r/GCode/TopFlowTexture.hpp"
 #include "I18N.hpp"
 #include "GCode.hpp"
 #include "GCode/NonPlanarNative.hpp"
@@ -3263,6 +3265,12 @@ std::optional<std::string> GCodeGenerator::try_extrude_ordered_region(
     struct Stroke {std::size_t begin,end,id;Geometry::ArcWelder::Path path;};
     std::vector<Stroke> strokes;
     double e_total=0.,e_expected=0.;
+    std::size_t flow_changed=0,flow_waves=0,flow_fallback=0,flow_capacity=0;
+    double flow_length=0.,flow_total_length=0.;
+    const bool flow_requested=m_config.top_flow_texture.value&&!m_config.ironing.value&&
+        !m_config.spiral_vase.value&&!this->on_first_layer()&&!m_pressure_equalizer&&
+        m_config.max_volumetric_extrusion_rate_slope_positive.value==0.&&
+        m_config.max_volumetric_extrusion_rate_slope_negative.value==0.;
     XYZ pos=entry;
     for(std::size_t k=0;k<plan.commands.size();){
         const auto &cmd=plan.commands[k];
@@ -3274,6 +3282,8 @@ std::optional<std::string> GCodeGenerator::try_extrude_ordered_region(
         const double e_per_mm3=m_writer.extruder()->e_per_mm3();
         if(!std::isfinite(e_per_mm3)||e_per_mm3<=0)return fail("region_extruder");
         Stroke stroke{k,k,cmd.id,{}};
+        std::vector<RegionFlowSample> flow_samples;
+        std::vector<double> flow_base_e;
         const auto add=[&](XYZ p,float e_fraction){
             Geometry::ArcWelder::Segment seg;
             seg.point=point(p);
@@ -3305,9 +3315,42 @@ std::optional<std::string> GCodeGenerator::try_extrude_ordered_region(
                qe>target+1e-10||target-qe>std::max(.000010001,target*.005)||!add(c.b,ef))
                 return fail("region_e_rounding");
             e_total+=qe;e_expected+=target;
+            if(flow_requested){
+                flow_samples.push_back({c.a,c.b,qe,base_e,c.width,std::max(m_nonplanar_top->certified_floor_z(),nominal-attr.height),e_per_mm3});
+                flow_base_e.push_back(base_e);
+            }
             pos=c.b;
         }
         stroke.end=k;
+        if(flow_requested&&!flow_samples.empty()){
+            const TopFlowTexture::Settings settings{
+                m_config.top_flow_texture_intensity.value*.01,m_config.top_flow_texture_spacing.value,
+                std::max(double(attr.width),m_config.nozzle_diameter.get_at(eid))};
+            const auto first=stroke.path.front().point,last=stroke.path.back().point;
+            const auto seed=TopFlowTexture::segment_seed(uint32_t(std::llround(nominal*1000.)),
+                int64_t(first.x()),int64_t(first.y()),int64_t(last.x()),int64_t(last.y()));
+            auto flow=plan_region_flow(flow_samples,settings,seed);
+            flow_total_length+=flow.total_length;
+            flow_capacity+=flow.eligible_segments;
+            flow_fallback+=flow.fallback_waves;
+            if(flow.changed&&flow.e.size()==flow_samples.size()){
+                std::vector<float> ef;ef.reserve(flow.e.size());
+                bool safe=true;std::int64_t old_units=0,new_units=0;
+                for(std::size_t i=0;i<flow.e.size();++i){
+                    const double goal=flow.e[i];const auto &sample=flow_samples[i];
+                    const float fraction=goal==sample.nominal_e?stroke.path[i+1].e_fraction:float(goal/flow_base_e[i]);
+                    const double rounded=GCodeFormatter::quantize_e(flow_base_e[i]*fraction);
+                    if(!std::isfinite(fraction)||fraction<=0.f||fraction>1.f||
+                       std::abs(rounded-goal)>1e-10){safe=false;break;}
+                    old_units+=region_e_units(sample.nominal_e);new_units+=region_e_units(rounded);
+                    ef.push_back(fraction);
+                }
+                if(safe&&old_units==new_units&&ef.size()+1==stroke.path.size()){
+                    for(std::size_t i=0;i<ef.size();++i)stroke.path[i+1].e_fraction=ef[i];
+                    flow_changed+=flow.changed;flow_waves+=flow.waves;flow_length+=flow.changed_length;
+                }else flow_fallback+=flow.waves;
+            }
+        }
         strokes.push_back(std::move(stroke));
     }
     if(!region_same(pos,exit)||strokes.empty()||!std::isfinite(e_total)||
@@ -3319,6 +3362,13 @@ std::optional<std::string> GCodeGenerator::try_extrude_ordered_region(
     std::string gcode="; NONPLANAR_REGION certified commands="+std::to_string(plan.commands.size())+
         " variable_z_mm="+std::to_string(plan.variable_z_length)+" total_mm="+std::to_string(plan.xy_length)+
         " raised_rows="+std::to_string(plan.raised_rows)+" max_raise="+std::to_string(plan.max_raise)+"\n";
+    if(m_config.top_flow_texture.value){
+        gcode+="; NONPLANAR_REGION_FLOW modified_segments="+std::to_string(flow_changed)+
+            " accepted_waves="+std::to_string(flow_waves)+" fallback_waves="+std::to_string(flow_fallback)+
+            " capacity_segments="+std::to_string(flow_capacity)+" modified_xyz_mm="+std::to_string(flow_length)+
+            " total_xyz_mm="+std::to_string(flow_total_length)+" reason="+
+            std::string(!flow_requested?"incompatible_config":flow_changed?"inside_nominal_bead":"no_certified_wave")+"\n";
+    }
     m_wipe.reset_path();
     const double old_z_speed=m_writer.config.travel_speed_z.value;
     const double max_z_speed=m_config.machine_max_feedrate_z.values.front();
@@ -3739,6 +3789,97 @@ std::string GCodeGenerator::_extrude(
     }
 
 
+    const int flow_texture_extruder = m_writer.extruder()->id();
+    const TopFlowTexture::Settings flow_texture{
+        m_config.top_flow_texture_intensity.value * .01,
+        m_config.top_flow_texture_spacing.value,
+        std::max(double(path_attr.width), m_config.nozzle_diameter.get_at(flow_texture_extruder))
+    };
+    // Top-only, fixed-height deposition. Do not mix with ironing, vase
+    // mode, bridges or scarf/ramped paths, and leave tiny lines/arcs alone.
+    const bool equalizer_off=!m_pressure_equalizer &&
+        m_config.max_volumetric_extrusion_rate_slope_positive.value==0. &&
+        m_config.max_volumetric_extrusion_rate_slope_negative.value==0.;
+    const bool texture_requested=m_config.top_flow_texture.value &&
+        path_attr.role == ExtrusionRole::TopSolidInfill && !m_config.ironing.value &&
+        !m_config.spiral_vase.value && !this->on_first_layer() &&
+        !path_attr.overhang_attributes.has_value() && e_per_mm > 0. &&
+        equalizer_off && flow_texture.effective_amplitude() > 0.;
+    // Never re-run ordinary planar texture on certified native paths or on
+    // planar fallback in an active contour inventory. Such peaks could
+    // invalidate a later contour or low travel.
+    bool texture_top=texture_requested&&!m_nonplanar_top&&!certified_region;
+    if(texture_requested&&nonplanar_path&&!certified_region&&m_nonplanar_top){
+        using namespace GCode::NonPlanar;
+        const double conversion=m_writer.extruder()->e_per_mm3();
+        const double floor=std::max(m_nonplanar_top->certified_floor_z(),this->m_last_layer_z-path_attr.height);
+        std::vector<RegionFlowSample> samples;std::vector<double> full_e;
+        bool verified=std::isfinite(conversion)&&conversion>0.&&
+            std::abs(m_config.extrusion_multiplier.get_at(flow_texture_extruder)-1.)<=1e-6;
+        const auto xyz=[&](const auto &seg){
+            const Vec2d p=GCodeFormatter::quantize(this->point_to_gcode(seg.point));
+            return XYZ{p.x(),p.y(),GCodeFormatter::quantize_xyzf(this->m_last_layer_z+(seg.height_fraction-1)*path_attr.height)};
+        };
+        for(std::size_t i=1;verified&&i<path.size();++i){
+            const auto &p=path[i-1],&q=path[i];const XYZ a=xyz(p),b=xyz(q);
+            const double length=region_length(a,b),base=e_per_mm*length;
+            const double e=GCodeFormatter::quantize_e(base*q.e_fraction);
+            if(!p.linear()||!q.linear()||!std::isfinite(base)||base<=0.||e<=0.){verified=false;break;}
+            samples.push_back({a,b,e,base,path_attr.width,floor,conversion});full_e.push_back(base);
+        }
+        RegionFlowResult planned;
+        if(verified&&!samples.empty()){
+            const auto first=path.front().point,last=path.back().point;
+            const auto seed=TopFlowTexture::segment_seed(uint32_t(std::llround(this->m_last_layer_z*1000.)),
+                int64_t(first.x()),int64_t(first.y()),int64_t(last.x()),int64_t(last.y()));
+            planned=plan_region_flow(samples,flow_texture,seed);
+            if(planned.changed&&planned.e.size()==samples.size()){
+                std::vector<float> ef;ef.reserve(planned.e.size());std::int64_t old_e=0,new_e=0;
+                for(std::size_t i=0;i<planned.e.size();++i){
+                    const float fraction=planned.e[i]==samples[i].nominal_e?path[i+1].e_fraction:float(planned.e[i]/full_e[i]);
+                    const double rounded=GCodeFormatter::quantize_e(full_e[i]*fraction);
+                    if(!std::isfinite(fraction)||fraction<=0.f||fraction>1.f||std::abs(rounded-planned.e[i])>1e-10){verified=false;break;}
+                    old_e+=region_e_units(samples[i].nominal_e);new_e+=region_e_units(rounded);ef.push_back(fraction);
+                }
+                if(verified&&old_e==new_e&&ef.size()+1==path.size())
+                    for(std::size_t i=0;i<ef.size();++i)(*nonplanar_path)[i+1].e_fraction=ef[i];
+                else {planned.fallback_waves+=planned.waves;planned.waves=planned.changed=0;planned.changed_length=0.;planned.reason="writer_rounding";}
+            }
+        }
+        gcode+="; NONPLANAR_LINE_FLOW modified_segments="+std::to_string(planned.changed)+
+            " accepted_waves="+std::to_string(planned.waves)+" fallback_waves="+std::to_string(planned.fallback_waves)+
+            " capacity_segments="+std::to_string(planned.eligible_segments)+" modified_xyz_mm="+std::to_string(planned.changed_length)+
+            " total_xyz_mm="+std::to_string(planned.total_length)+" reason="+std::string(verified?planned.reason:"unverified_writer")+"\n";
+    }
+    if(m_config.top_flow_texture.value&&path_attr.role==ExtrusionRole::TopSolidInfill&&!certified_region){
+        if(!equalizer_off)gcode+="; TOP_FLOW_TEXTURE skipped: pressure equalizer active\n";
+        else if(texture_requested&&m_nonplanar_top&&!nonplanar_path)gcode+="; TOP_FLOW_TEXTURE skipped: contour fallback retains certified nominal flow\n";
+    }
+    if (texture_top) {
+        bool long_line = false;
+        for (auto p = std::next(path.begin()); p != path.end(); ++p) {
+            if (p->radius == 0 && p->e_fraction == 1.0 && p->height_fraction == 1.0 &&
+                std::prev(p)->height_fraction == 1.0 &&
+                flow_texture.eligible((GCodeFormatter::quantize(this->point_to_gcode(p->point)) -
+                    GCodeFormatter::quantize(this->point_to_gcode(std::prev(p)->point))).norm())) {
+                long_line = true; break;
+            }
+        }
+        texture_top = long_line;
+    }
+    if (texture_top) {
+        // The native cap_speed uses nominal volume. For this modulation
+        // enforce the *actual* peak, including the filament's multiplier.
+        const double peak_mm3 = path_attr.mm3_per_mm * flow_texture.peak_factor() *
+            std::max(1., m_config.extrusion_multiplier.get_at(flow_texture_extruder));
+        if (peak_mm3 > 0.) {
+            if (m_config.max_volumetric_speed.value > 0.)
+                speed = std::min(speed, m_config.max_volumetric_speed.value / peak_mm3);
+            const double filament_cap = m_config.filament_max_volumetric_speed.get_at(flow_texture_extruder);
+            if (filament_cap > 0.) speed = std::min(speed, filament_cap / peak_mm3);
+        }
+    }
+
     double F = speed * 60;  // convert mm/sec to mm/min
 
     // extrude arc or line
@@ -3853,7 +3994,30 @@ std::string GCodeGenerator::_extrude(
                         const Vec3d destination{to_3d(p, this->m_last_layer_z + (it->height_fraction - 1) * m_last_height)};
                         gcode += m_writer.extrude_to_xyz(destination, extrusion_amount);
                     } else {
-                        gcode += m_writer.extrude_to_xy(p, extrusion_amount, comment);
+                        // Only subdivide an ordinary existing XY segment.
+                        // Preserve the original endpoint and quantized E,
+                        // even in relative-extrusion mode.
+                        bool textured = false;
+                        if (texture_top && it->e_fraction == 1.0 && it->height_fraction == 1.0 &&
+                            std::prev(it)->height_fraction == 1.0 && flow_texture.eligible(line_length)) {
+                            const Vec2d delta = p-prev;
+                            const auto point = [&](double f) -> Vec2d {
+                                return f >= 1. ? p : GCodeFormatter::quantize(Vec2d(prev+f*delta));
+                            };
+                            const auto length_between = [&](double a,double b) {
+                                return (point(b)-point(a)).norm();
+                            };
+                            const auto seed = TopFlowTexture::segment_seed(
+                                uint32_t(std::llround(this->m_last_layer_z*1000.)),
+                                int64_t(std::llround(prev.x()*1000.)), int64_t(std::llround(prev.y()*1000.)),
+                                int64_t(std::llround(p.x()*1000.)), int64_t(std::llround(p.y()*1000.)));
+                            const auto segments = TopFlowTexture::plan(flow_texture, line_length, extrusion_amount,
+                                seed, length_between, [](double e){return GCodeFormatter::quantize_e(e);});
+                            for (const auto &segment : segments)
+                                gcode += m_writer.extrude_to_xy(point(segment.fraction), segment.extrusion, comment);
+                            textured = !segments.empty();
+                        }
+                        if (!textured) gcode += m_writer.extrude_to_xy(p, extrusion_amount, comment);
                     }
                 }
             } else {

@@ -135,6 +135,7 @@ public:
     void invalidate(){current.invalidate();valid_layer=false;++invalidations;}
     void note_top_not_belonging(){++outside_top;}
     bool is_active() const {return active_layer;}
+    double certified_floor_z() const {return previous_z;}
     std::size_t count()const{return accepted;}
     std::size_t fallbacks()const{return fallback_paths;}
     std::string diagnostics()const{
