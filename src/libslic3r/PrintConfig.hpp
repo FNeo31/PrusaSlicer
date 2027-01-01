@@ -849,6 +849,15 @@ PRINT_CONFIG_CLASS_DEFINE(
     GCodeConfig,
 
     ((ConfigOptionEnum<ArcFittingType>, arc_fitting))
+    ((ConfigOptionBool,                nonplanar_top_enabled))
+    ((ConfigOptionBool,                nonplanar_region_order_enabled))
+    ((ConfigOptionBool,                nonplanar_z_fuzzy_enabled))
+    ((ConfigOptionBool,                nonplanar_z_fuzzy_inherit))
+    ((ConfigOptionFloat,               nonplanar_z_fuzzy_height))
+    ((ConfigOptionFloat,               nonplanar_z_fuzzy_spacing))
+    ((ConfigOptionFloat,               nonplanar_min_height))
+    ((ConfigOptionFloat,               nonplanar_max_slope))
+    ((ConfigOptionFloat,               nonplanar_max_drop))
     ((ConfigOptionString,              nonplanar_head_envelope))
     ((ConfigOptionBool,                autoemit_temperature_commands))
     ((ConfigOptionInt,                 bed_temperature_extruder))

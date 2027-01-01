@@ -26,6 +26,7 @@
 #include "libslic3r/GCode/ExtrusionProcessor.hpp"
 #include "I18N.hpp"
 #include "GCode.hpp"
+#include "GCode/NonPlanarNative.hpp"
 #include "Exception.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Geometry/ConvexHull.hpp"
@@ -605,6 +606,8 @@ GCodeGenerator::GCodeGenerator(const Print* print) :
     m_print(print)
     {}
 
+GCodeGenerator::~GCodeGenerator() = default;
+
 void GCodeGenerator::do_export(Print* print, const char* path, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
     CNumericLocalesSetter locales_setter;
@@ -1050,6 +1053,16 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
 
     m_enable_cooling_markers = true;
     this->apply_print_config(print.config());
+    m_nonplanar_top.reset();
+    if (print.config().nonplanar_top_enabled.value || print.config().nonplanar_z_fuzzy_enabled.value ||
+        print.config().nonplanar_region_order_enabled.value) {
+        std::string reason;
+        m_nonplanar_top=GCode::NonPlanar::NativeState::create(print,reason);
+        // Keep default-off export identical. This opt-in diagnostic distinguishes
+        // unsupported settings from an actual accepted non-planar extrusion.
+        file.write_format("; NONPLANAR_TOP %s: %s\n",m_nonplanar_top ? "ready" : "planar fallback",reason.c_str());
+    }
+
 
     m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
@@ -1428,6 +1441,9 @@ void GCodeGenerator::_do_export(Print& print, GCodeOutputStream &file, Thumbnail
             file.write(m_wipe_tower->finalize(*this));
     }
 
+    if(m_nonplanar_top)file.write_format("; NONPLANAR_TOP accepted paths: %zu; planar top paths: %zu\n",
+        m_nonplanar_top->count(),m_nonplanar_top->fallbacks());
+    if(m_nonplanar_top)file.write_format("; NONPLANAR_TOP diagnostics: %s\n",m_nonplanar_top->diagnostics().c_str());
     // Write end commands to file.
     file.write(this->retract_and_wipe());
     file.write(m_writer.set_fan(0));
@@ -2661,6 +2677,7 @@ LayerResult GCodeGenerator::process_layer(
     m_last_layer_z = static_cast<float>(print_z);
     m_max_layer_z  = std::max(m_max_layer_z, m_last_layer_z);
     m_last_height = height;
+    if(m_nonplanar_top) m_nonplanar_top->next_layer(print_z);
 
     // Set new layer - this will change Z and force a retraction if retract_layer_change is enabled.
     if (!first_layer && ! print.config().before_layer_gcode.value.empty()) {
@@ -3167,6 +3184,176 @@ std::string GCodeGenerator::extrude_skirt(
     return gcode;
 }
 
+
+std::optional<std::string> GCodeGenerator::try_extrude_ordered_region(
+    const InfillRange &range, std::string_view comment)
+{
+    using namespace GCode::NonPlanar;
+    if(!m_nonplanar_top||!m_nonplanar_top->orders_region()||
+       !m_nonplanar_top->belongs(m_layer,m_current_instance.print_object)||range.items.empty())
+        return {};
+    // Region mode is alternate to the existing single-line planner. It
+    // either commits the entire range or all of it keeps native planar paths.
+    const auto fail=[&](const std::string &reason)->std::optional<std::string>{
+        m_nonplanar_top->region_rejected(reason,range.items.size());
+        return {};
+    };
+    if(m_writer.multiple_extruders||!m_writer.extruder()||!last_position||
+       !m_pending_pre_extrusion_gcode.empty()||comment!="infill"||
+       m_current_dynamic_fan_speed.has_value())
+        return fail("region_writer_state");
+    const auto eid=m_writer.extruder()->id();
+    if(std::abs(m_config.extrusion_multiplier.get_at(eid)-1.)>1e-6||
+       std::abs(m_config.retract_restart_extra.get_at(eid))>1e-6||
+       m_writer.extrusion_axis().empty())return fail("region_unverified_flow");
+    const double nominal=m_last_layer_z;
+    const Vec2d offset=this->point_to_gcode(Slic3r::Point(0,0));
+    // The local inventory and actual G-code XY must have identical 1um/1mm
+    // frames. Avoid a fractional offset changing rounding of the proof.
+    if(!region_snap(offset.x())||!region_snap(offset.y())||!region_snap(nominal))
+        return fail("region_frame");
+    const Vec3d writer_pos=GCodeFormatter::quantize(m_writer.get_position());
+    const Vec2d last=this->point_to_gcode_quantized(*last_position);
+    if((writer_pos.head<2>()-last).norm()>1e-8||std::abs(writer_pos.z()-nominal)>1e-8)
+        return fail("region_writer_position");
+    const auto q=[](double x){return GCodeFormatter::quantize_xyzf(x);};
+    const auto world=[&](XYZ p){return Vec3d(q(p.x+offset.x()),q(p.y+offset.y()),q(p.z));};
+    const auto point=[&](XYZ p){return this->gcode_to_point(world(p).head<2>());};
+    const auto local_point=[&](const Slic3r::Point &p){
+        const auto w=this->point_to_gcode_quantized(p);
+        return XYZ{q(w.x()-offset.x()),q(w.y()-offset.y()),q(nominal)};
+    };
+    std::vector<NativeState::RegionInput> inputs;
+    for(const auto &smooth:range.items){
+        if(smooth.size()!=1||smooth.front().path.empty()||
+           smooth.front().path_attributes.role!=ExtrusionRole::TopSolidInfill)
+            return fail("region_mixed_range");
+        const auto &a=smooth.front().path_attributes;
+        const double ideal=bead_area(a.width,a.height);
+        // Current collision envelope assumes the specified width and physical
+        // gap. Do not authorize an overfilled calibration.
+        if(!std::isfinite(ideal)||ideal<=0||a.mm3_per_mm>ideal+1e-6)
+            return fail("region_overfilled");
+        inputs.push_back({&a,&smooth.front().path});
+    }
+    const auto &bedshape=m_config.bed_shape.values;
+    if(bedshape.size()!=4)return fail("region_nonrectangular_bed");
+    double xl=std::numeric_limits<double>::infinity(),yl=xl,xh=-xl,yh=-xl;
+    for(auto p:bedshape){if(!p.allFinite())return fail("region_bed");xl=std::min(xl,p.x());xh=std::max(xh,p.x());yl=std::min(yl,p.y());yh=std::max(yh,p.y());}
+    if(xh<=xl||yh<=yl)return fail("region_bed");
+    unsigned mask=0;
+    for(auto p:bedshape){
+        if((p.x()!=xl&&p.x()!=xh)||(p.y()!=yl&&p.y()!=yh))return fail("region_bed");
+        mask|=1u<<((p.x()==xh?1:0)+(p.y()==yh?2:0));
+    }
+    if(mask!=15)return fail("region_bed");
+    const auto bed=[&](XYZ a,XYZ b){
+        for(auto p:{world(a),world(b)})
+            if(!p.allFinite()||p.x()<xl||p.x()>xh||p.y()<yl||p.y()>yh)return false;
+        return true;
+    };
+    const XYZ entry=local_point(*last_position);
+    const XYZ exit=local_point(inputs.back().path->back().point);
+    auto plan=m_nonplanar_top->prepare_region(inputs,entry,exit,m_config.max_print_height.value,bed);
+    if(!plan.accepted)return fail(plan.reason);
+    auto committed=m_nonplanar_top->region_commit_inventory(plan);
+    if(!committed)return fail("region_commit_inventory");
+    // Build and validate every stroke before touching the native writer.
+    // Quantized XYZ/E must agree with the exact geometric certificate.
+    struct Stroke {std::size_t begin,end,id;Geometry::ArcWelder::Path path;};
+    std::vector<Stroke> strokes;
+    double e_total=0.,e_expected=0.;
+    XYZ pos=entry;
+    for(std::size_t k=0;k<plan.commands.size();){
+        const auto &cmd=plan.commands[k];
+        if(!region_same(pos,cmd.a))return fail("region_disconnected");
+        if(!cmd.extruding){pos=cmd.b;++k;continue;}
+        if(cmd.id>=inputs.size())return fail("region_stroke_id");
+        const auto &attr=*inputs[cmd.id].attrs;
+        const auto volume_scale=attr.mm3_per_mm/bead_area(attr.width,attr.height);
+        const double e_per_mm3=m_writer.extruder()->e_per_mm3();
+        if(!std::isfinite(e_per_mm3)||e_per_mm3<=0)return fail("region_extruder");
+        Stroke stroke{k,k,cmd.id,{}};
+        const auto add=[&](XYZ p,float e_fraction){
+            Geometry::ArcWelder::Segment seg;
+            seg.point=point(p);
+            seg.height_fraction=float(1.+(p.z-nominal)/attr.height);
+            seg.e_fraction=e_fraction;
+            const auto mapped=this->point_to_gcode_quantized(seg.point);
+            if((mapped-world(p).head<2>()).norm()>1e-8||
+               std::abs(q(nominal+(double(seg.height_fraction)-1.)*attr.height)-p.z)>1e-8)
+                return false;
+            if(!stroke.path.empty()&&stroke.path.back().point==seg.point)return false;
+            stroke.path.push_back(seg);return true;
+        };
+        if(!add(cmd.a,1.f))return fail("region_rounding");
+        for(;k<plan.commands.size()&&plan.commands[k].extruding&&plan.commands[k].id==stroke.id;++k){
+            const auto &c=plan.commands[k];
+            if(!region_same(pos,c.a))return fail("region_disconnected");
+            const double len=region_length(c.a,c.b);
+            if(len<=1e-8)return fail("region_rounding");
+            const auto p0=world(c.a).head<2>().eval(),p1=world(c.b).head<2>().eval();
+            const double base_e=e_per_mm3*attr.mm3_per_mm*(p1-p0).norm();
+            const double target=c.volume*volume_scale*e_per_mm3;
+            if(!std::isfinite(base_e)||base_e<=0||!std::isfinite(target)||target<=0)return fail("region_flow");
+            // Never round physical material upward beyond the certified bead
+            // capacity. The native writer still uses its usual E quantization.
+            const double budget=std::floor(target*100000.+1e-10)/100000.;
+            const float ef=float(std::min(1.,budget/base_e));
+            const double qe=GCodeFormatter::quantize_e(base_e*ef);
+            if(!std::isfinite(ef)||ef<=0||ef>1.f||!std::isfinite(qe)||qe<=0||
+               qe>target+1e-10||target-qe>std::max(.000010001,target*.005)||!add(c.b,ef))
+                return fail("region_e_rounding");
+            e_total+=qe;e_expected+=target;
+            pos=c.b;
+        }
+        stroke.end=k;
+        strokes.push_back(std::move(stroke));
+    }
+    if(!region_same(pos,exit)||strokes.empty()||!std::isfinite(e_total)||
+       std::abs(e_total-e_expected)>std::max(.001,e_expected*.005))
+        return fail("region_e_conservation");
+    // Only now may output or writer state change. Wipe/ramping travel cannot
+    // insert unplanned geometry: use the certified lift/XY/descent exactly.
+    // _extrude supplies native cooling/role/acceleration/volumetric markers.
+    std::string gcode="; NONPLANAR_REGION certified commands="+std::to_string(plan.commands.size())+
+        " variable_z_mm="+std::to_string(plan.variable_z_length)+" total_mm="+std::to_string(plan.xy_length)+"\n";
+    m_wipe.reset_path();
+    const double old_z_speed=m_writer.config.travel_speed_z.value;
+    const double max_z_speed=m_config.machine_max_feedrate_z.values.front();
+    m_writer.config.travel_speed_z.value=std::min({10.,max_z_speed,old_z_speed>0?old_z_speed:10.});
+    const auto travel_acc=static_cast<unsigned int>(std::max(1.,std::floor(std::min(100.,m_config.machine_max_acceleration_z.values.front()))));
+    bool traveling=false;
+    std::size_t si=0;
+    for(std::size_t k=0;k<plan.commands.size();){
+        const auto &cmd=plan.commands[k];
+        if(!cmd.extruding){
+            if(!traveling){gcode+=m_writer.retract();gcode+=m_writer.set_travel_acceleration(travel_acc);traveling=true;}
+            gcode+=m_writer.travel_to_xyz_force(world(cmd.b),"certified region travel");
+            last_position=point(cmd.b);++k;continue;
+        }
+        const auto &stroke=strokes[si++];
+        if((GCodeFormatter::quantize(m_writer.get_position())-world(cmd.a)).norm()>1e-8)
+            throw std::runtime_error("Certified region writer diverged; abort export");
+        // Position/XY equality is pre-proved. _extrude's normal travel branch
+        // is not entered, and the same exact rounded XYZ are emitted.
+        last_position=stroke.path.front().point;
+        auto emit=EmitModifiers::create_with_disabled_emits();
+        emit.emit_fan_speed_reset=true;
+        gcode+=this->_extrude(*inputs[stroke.id].attrs,stroke.path,comment,-1.,emit,true);
+        k=stroke.end;traveling=false;
+    }
+    if((GCodeFormatter::quantize(m_writer.get_position())-world(exit)).norm()>1e-8)
+        throw std::runtime_error("Certified region writer exit diverged; abort export");
+    m_writer.config.travel_speed_z.value=old_z_speed;
+    gcode+=m_writer.set_print_acceleration(fast_round_up<unsigned int>(m_config.default_acceleration.value));
+    gcode+=m_writer.set_travel_acceleration(fast_round_up<unsigned int>(m_config.travel_acceleration.value));
+    m_wipe.reset_path();
+    last_position=point(exit);
+    m_nonplanar_top->region_accepted(std::move(*committed),inputs.size());
+    return gcode;
+}
+
 std::string GCodeGenerator::extrude_infill_ranges(
     const std::vector<InfillRange> &infill_ranges,
     const std::string &comment
@@ -3175,6 +3362,10 @@ std::string GCodeGenerator::extrude_infill_ranges(
     for (const InfillRange &infill_range : infill_ranges) {
         if (!infill_range.items.empty()) {
             this->m_config.apply(infill_range.region->config());
+            if(auto ordered=try_extrude_ordered_region(infill_range,comment)){
+                gcode+=std::move(*ordered);
+                continue;
+            }
             for (const GCode::SmoothPath &path : infill_range.items) {
                 gcode += this->extrude_smooth_path(path, false, comment, -1.0);
             }
@@ -3383,12 +3574,21 @@ double cap_speed(
 
 std::string GCodeGenerator::_extrude(
     const ExtrusionAttributes       &path_attr,
-    const Geometry::ArcWelder::Path &path,
+    const Geometry::ArcWelder::Path &original_path,
     const std::string_view           description,
     double                           speed,
-    const EmitModifiers             &emit_modifiers)
+    const EmitModifiers             &emit_modifiers,
+    bool                             certified_region)
 {
+    std::optional<Geometry::ArcWelder::Path> nonplanar_path;
+    const bool native_region=m_nonplanar_top &&
+        m_nonplanar_top->belongs(m_layer,m_current_instance.print_object);
+    if(certified_region) nonplanar_path=original_path;
+    else if(native_region) nonplanar_path=m_nonplanar_top->contour(path_attr,original_path);
+    else if(m_nonplanar_top&&path_attr.role==ExtrusionRole::TopSolidInfill)m_nonplanar_top->note_top_not_belonging();
+    const auto &path=nonplanar_path?*nonplanar_path:original_path;
     std::string gcode;
+    if(nonplanar_path)gcode+="; NONPLANAR_TOP path\n";
     const std::string_view description_bridge = path_attr.role.is_bridge() ? " (bridge)"sv : ""sv;
 
     const bool has_active_instance{m_label_objects.has_active_instance()};
@@ -3452,6 +3652,14 @@ std::string GCodeGenerator::_extrude(
             acceleration = m_config.default_acceleration.value;
         }
         gcode += m_writer.set_print_acceleration((unsigned int)floor(acceleration + 0.5));
+    }
+
+    if(nonplanar_path) {
+        // The slow initial mode additionally respects the configured machine
+        // Z limit, with acceleration conservative even if firmware limits
+        // are used only by the estimator.
+        const double az=m_config.machine_max_acceleration_z.values.front();
+        gcode+=m_writer.set_print_acceleration(static_cast<unsigned int>(std::max(1.,std::floor(std::min(100.,az)))));
     }
 
     // calculate extrusion length per distance unit
@@ -3523,6 +3731,12 @@ std::string GCodeGenerator::_extrude(
 
     // cap speed with max_volumetric_speed anyway (even if user is not using autospeed)
     speed = cap_speed(speed, m_config, m_writer.extruder()->id(), path_attr);
+    if(nonplanar_path){
+        const double zspeed=m_config.machine_max_feedrate_z.values.front();
+        const double slope=std::tan(m_config.nonplanar_max_slope.value*3.14159265358979323846/180.);
+        speed=std::min({speed,10.,1./slope,zspeed/slope});
+    }
+
 
     double F = speed * 60;  // convert mm/sec to mm/min
 
@@ -3668,6 +3882,11 @@ std::string GCodeGenerator::_extrude(
     }
 
     this->last_position = path.back().point;
+    if(!certified_region&&m_nonplanar_top&&m_nonplanar_top->is_active()){
+        if(native_region)m_nonplanar_top->record(path_attr,path,bool(nonplanar_path));
+        else if(!path_attr.role.is_skirt())m_nonplanar_top->invalidate();
+        else if(m_layer_index>0)m_nonplanar_top->invalidate();
+    }
     return gcode;
 }
 

@@ -33,6 +33,7 @@ static int check_nonplanar_head(const Data &cli)
         // A geometry check does not confirm the real physical assembly.
         json<<"{\"valid\":true,\"physical_confirmed\":false,\"units\":\"mm\",\"tip\":[0,0,0],\"step\":"<<(h.is_step?"true":"false")
             <<",\"triangles\":"<<h.triangles.size()<<",\"bands\":"<<profile->bands.size()<<",\"mesh_padding\":"<<h.mesh_padding
+            <<",\"profile_format\":\"NP3\",\"directional_axes\":"<<footprint_axes<<",\"directional_bands\":"<<profile->footprints.size()
             <<",\"nozzle_diameter\":"<<diameter<<",\"extra_clearance\":0.15,\"source_min\":["<<bbox.min.x()<<","<<bbox.min.y()<<","<<bbox.min.z()
             <<"],\"source_max\":["<<bbox.max.x()<<","<<bbox.max.y()<<","<<bbox.max.z()<<"],\"envelope_min\":["<<envelope.lo.x<<","<<envelope.lo.y<<","<<envelope.lo.z
             <<"],\"envelope_max\":["<<envelope.hi.x<<","<<envelope.hi.y<<","<<envelope.hi.z<<"]}";
