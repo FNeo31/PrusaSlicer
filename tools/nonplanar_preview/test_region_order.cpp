@@ -44,7 +44,7 @@ int main(int argc,char **argv){
          if(w!=.42||a.z<3.88||b.z<3.88||a.z>4||b.z>4)return Clearance::blocked;
          for(double f:{0.,.5,1.}){double x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f;
            double roof=std::min(4.,3.94+std::abs(y)/.4*.010+std::max(0.,std::abs(x)-2.)*.008);
-           if(std::abs(z-roof)>.001)return Clearance::blocked;
+           if(z<roof-.001||z>4.)return Clearance::blocked;
            for(double offset:{-.20*w,0.,.20*w})if(!floor.supports({x,y+offset},3.8))return Clearance::blocked;
          }
        }

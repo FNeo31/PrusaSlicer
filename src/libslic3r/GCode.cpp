@@ -3317,7 +3317,8 @@ std::optional<std::string> GCodeGenerator::try_extrude_ordered_region(
     // insert unplanned geometry: use the certified lift/XY/descent exactly.
     // _extrude supplies native cooling/role/acceleration/volumetric markers.
     std::string gcode="; NONPLANAR_REGION certified commands="+std::to_string(plan.commands.size())+
-        " variable_z_mm="+std::to_string(plan.variable_z_length)+" total_mm="+std::to_string(plan.xy_length)+"\n";
+        " variable_z_mm="+std::to_string(plan.variable_z_length)+" total_mm="+std::to_string(plan.xy_length)+
+        " raised_rows="+std::to_string(plan.raised_rows)+" max_raise="+std::to_string(plan.max_raise)+"\n";
     m_wipe.reset_path();
     const double old_z_speed=m_writer.config.travel_speed_z.value;
     const double max_z_speed=m_config.machine_max_feedrate_z.values.front();

@@ -253,6 +253,32 @@ public:
         }
         return true;
     }
+    // Region-order dry-run must never deposit a second centerline over a
+    // previously printed line, even at nominal tip tangency. Capsule overlap
+    // alone is normal for adjacent beads; this detects only XY centerline
+    // crossing/coincidence, with a rounding-sized safety tolerance.
+    bool centerline_crossing(XYZ a,XYZ b,double tol=.001)const{
+        if(!known||!finite(a)||!finite(b)||!std::isfinite(tol)||tol<0)return true;
+        const auto cross=[](XYZ p,XYZ q,XYZ r){
+            return (q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+        };
+        const auto hit=[&](const Bead &v){
+            const auto c=v.a,d=v.b;
+            if(std::max(a.x,b.x)+tol<std::min(c.x,d.x)||std::max(c.x,d.x)+tol<std::min(a.x,b.x)||
+               std::max(a.y,b.y)+tol<std::min(c.y,d.y)||std::max(c.y,d.y)+tol<std::min(a.y,b.y))return false;
+            const double x=cross(a,b,c),y=cross(a,b,d),u=cross(c,d,a),w=cross(c,d,b);
+            if(((x<=0&&y>=0)||(x>=0&&y<=0))&&((u<=0&&w>=0)||(u>=0&&w<=0)))return true;
+            const double r=tol*tol;
+            return dist_sq({a.x,a.y},c,d)<=r||dist_sq({b.x,b.y},c,d)<=r||
+                   dist_sq({c.x,c.y},a,b)<=r||dist_sq({d.x,d.y},a,b)<=r;
+        };
+        for(int x=idx(std::min(a.x,b.x)-tol);x<=idx(std::max(a.x,b.x)+tol);++x)
+            for(int y=idx(std::min(a.y,b.y)-tol);y<=idx(std::max(a.y,b.y)+tol);++y){
+                const auto it=cells.find(key(x,y));if(it==cells.end())continue;
+                for(auto i:it->second)if(hit(values[i]))return true;
+            }
+        return false;
+    }
     bool supports(XY p,double z) const
     {
         if(!known || !finite(p) || !std::isfinite(z)) return false;
